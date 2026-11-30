@@ -1,6 +1,6 @@
 # AI & Data Lab
 
-Starter project for the semester web application. The first working features are Titanic EDA, US baby-name EDA based on Chapter 13 of the book, and a comparison of classification models.
+Starter project for the semester web application. Working modules include Titanic EDA and model comparison, US baby-name EDA, pretrained ResNet-18 image classification, and YOLOv8 Nano object detection.
 
 ## Local run
 
