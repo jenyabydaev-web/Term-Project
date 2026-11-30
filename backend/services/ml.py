@@ -4,14 +4,14 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_validate
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
+from xgboost import XGBClassifier
 
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -53,28 +53,35 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
         ("numeric", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeric),
         ("categorical", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
     ])
-    x_train, x_valid, y_train, y_valid = train_test_split(
-        features, target, test_size=0.2, random_state=42, stratify=target
-    )
     candidates = {
         "KNN": KNeighborsClassifier(n_neighbors=5),
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Naive Bayes": GaussianNB(),
         "Decision Tree": DecisionTreeClassifier(random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
+        "XGBoost": XGBClassifier(
+            n_estimators=200, max_depth=4, learning_rate=0.05,
+            subsample=0.9, colsample_bytree=0.9,
+            eval_metric="logloss", random_state=42, n_jobs=1,
+        ),
+    }
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    scoring = {
+        "Recall": "recall",
+        "Precision": "precision",
+        "F1": "f1",
+        "AUROC": "roc_auc",
+        "PR-AUC": "average_precision",
     }
     rows = []
     for name, estimator in candidates.items():
         model = make_pipeline(preprocess, estimator)
-        model.fit(x_train, y_train)
-        prediction = model.predict(x_valid)
-        probability = model.predict_proba(x_valid)[:, 1]
-        rows.append({
-            "Model": name,
-            "Recall": recall_score(y_valid, prediction, zero_division=0),
-            "Precision": precision_score(y_valid, prediction, zero_division=0),
-            "F1": f1_score(y_valid, prediction, zero_division=0),
-            "AUROC": roc_auc_score(y_valid, probability),
-            "PR-AUC": average_precision_score(y_valid, probability),
-        })
+        fold_results = cross_validate(
+            model, features, target, cv=cv, scoring=scoring, n_jobs=1, error_score="raise"
+        )
+        row = {"Model": name}
+        row.update({metric: fold_results[f"test_{metric}"].mean() for metric in scoring})
+        rows.append(row)
     return pd.DataFrame(rows).round(4).sort_values("F1", ascending=False).reset_index(drop=True)
+
+

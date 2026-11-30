@@ -10,7 +10,7 @@ def _load_data():
 
 def render() -> None:
     st.title("Machine Learning · Titanic")
-    st.caption("Exploratory analysis and a baseline comparison of classification models.")
+    st.caption("Exploratory analysis and stratified 5-fold comparison of classification models.")
 
     try:
         data = _load_data()
@@ -41,8 +41,8 @@ def render() -> None:
             pass
 
     with missing:
-        st.write("Models use a stratified holdout split and preprocessing fitted only on the training portion.")
-        if st.button("Compare baseline models", type="primary"):
+        st.write("Metrics are averaged across five stratified folds. Preprocessing is fitted separately inside each fold.")
+        if st.button("Run 5-fold model comparison", type="primary"):
             with st.spinner("Training and comparing models..."):
                 try:
                     results = compare_models(data)
@@ -52,3 +52,5 @@ def render() -> None:
                         st.success(f"Best baseline by F1: {best['Model']} (F1 = {best['F1']:.3f})")
                 except Exception as exc:
                     st.error(f"Model comparison failed: {exc}")
+
+
