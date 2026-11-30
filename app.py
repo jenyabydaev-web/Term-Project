@@ -19,8 +19,5 @@ PAGES = {
 st.sidebar.title("AI & Data Lab")
 page_name = st.sidebar.radio("Project modules", list(PAGES))
 renderer = PAGES[page_name]
-if renderer:
-    renderer()
-else:
-    renderer()
+renderer()
 
