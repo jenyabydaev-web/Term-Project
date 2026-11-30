@@ -14,5 +14,5 @@ The app loads Titanic `train.csv` from the project `data/` folder when present, 
 
 The Streamlit entry point is `app.py`. Connect this repository in Streamlit Community Cloud and select that file as the app entry point. Add `GEMINI_API_KEY = "your-key"` under Manage app → Settings → Secrets. Never commit the key.
 
-The Gemini comment assistant generates a draft and does not publish replies. RAG supports text-based PDF and UTF-8 TXT files; embeddings and the vector index live in the current Streamlit session. Scanned PDFs need OCR before upload. The FastAPI service currently exposes its health endpoint; deploy it separately before connecting an external platform webhook.
+The Gemini comment assistant generates a draft and does not publish replies. RAG supports text-based PDF and UTF-8 TXT files; embeddings and the vector index live in the current Streamlit session. Scanned PDFs need OCR before upload. FastAPI also provides `POST /webhook/comment`, which returns a generated reply draft; deploy the API separately and configure `GEMINI_API_KEY` as an environment variable there before connecting an external platform webhook. Add a separate `GEMINI_API_KEY` value in Streamlit Cloud Secrets for the Streamlit modules.
 
