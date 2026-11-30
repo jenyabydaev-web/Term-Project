@@ -1,6 +1,6 @@
 # AI & Data Lab
 
-Starter project for the semester web application. Working modules include Titanic EDA and model comparison, US baby-name EDA, pretrained ResNet-18 image classification, and YOLOv8 Nano object detection.
+Semester web application with Titanic model comparison, US baby-name EDA, ResNet-18 classification, YOLOv8 Nano detection, a Gemini comment-reply assistant, and document Q&A (RAG).
 
 ## Local run
 
@@ -12,6 +12,7 @@ The app loads Titanic `train.csv` from the project `data/` folder when present, 
 
 ## Deployment
 
-The Streamlit entry point is `app.py`. Connect this repository in Streamlit Community Cloud and select that file as the app entry point. The FastAPI service will need a separate deployment target; its URL can be added to the Streamlit app when the webhook feature is implemented.
+The Streamlit entry point is `app.py`. Connect this repository in Streamlit Community Cloud and select that file as the app entry point. Add `GEMINI_API_KEY = "your-key"` under Manage app → Settings → Secrets. Never commit the key.
 
+The Gemini comment assistant generates a draft and does not publish replies. RAG supports text-based PDF and UTF-8 TXT files; embeddings and the vector index live in the current Streamlit session. Scanned PDFs need OCR before upload. The FastAPI service currently exposes its health endpoint; deploy it separately before connecting an external platform webhook.
 
