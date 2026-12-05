@@ -19,4 +19,5 @@ def render() -> None:
             st.markdown(f"**{name}**")
             st.caption(description)
 
-    st.info("The Machine Learning page is the first implemented module. Other modules are marked as planned until their code is connected.")
+    st.info("All five project modules are connected: Titanic analysis, image classification, object detection, Gemini comment replies, and document Q&A.")
+
