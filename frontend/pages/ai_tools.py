@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import json
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-import requests
 import streamlit as st
 
 from backend.services.gemini import generate_text
@@ -34,25 +36,33 @@ def _show_key_setup() -> None:
 def _generate_comment_reply(key: str, platform: str, author: str, tone: str, comment: str, extra: str) -> str:
     base_url = _fastapi_base_url()
     if base_url:
+        payload = json.dumps(
+            {
+                "platform": platform,
+                "author": author,
+                "tone": tone,
+                "comment": comment,
+                "extra_context": extra,
+            }
+        ).encode("utf-8")
+        request = Request(
+            f"{base_url}/webhook/comment",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         try:
-            response = requests.post(
-                f"{base_url}/webhook/comment",
-                json={
-                    "platform": platform,
-                    "author": author,
-                    "tone": tone,
-                    "comment": comment,
-                    "extra_context": extra,
-                },
-                timeout=40,
-            )
-            response.raise_for_status()
-            reply = str(response.json().get("reply", "")).strip()
-            if not reply:
-                raise RuntimeError("FastAPI вернул пустой черновик ответа.")
-            return reply
-        except requests.RequestException as exc:
+            with urlopen(request, timeout=40) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"FastAPI вернул HTTP {exc.code}: {detail}") from exc
+        except (URLError, TimeoutError) as exc:
             raise RuntimeError(f"FastAPI не ответил по адресу {base_url}: {exc}") from exc
+        reply = str(result.get("reply", "")).strip() if isinstance(result, dict) else ""
+        if not reply:
+            raise RuntimeError("FastAPI вернул пустой черновик ответа.")
+        return reply
 
     prompt = (
         "Напиши один короткий и естественный ответ на комментарий в соцсети. "
