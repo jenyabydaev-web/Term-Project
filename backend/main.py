@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _provider_error_detail(exc: Exception) -> str:
-    """Extract a concise provider error without logging request data or secrets."""
+    """Extract provider error text without logging request data or secrets."""
     body = getattr(exc, "body", None)
     response = getattr(exc, "response", None)
     if body is None and response is not None and hasattr(response, "json"):
@@ -37,18 +37,34 @@ def _provider_error_detail(exc: Exception) -> str:
         except Exception:
             body = None
 
-    if isinstance(body, dict):
-        error = body.get("error", body)
-        if isinstance(error, dict):
-            details = [
-                f"{key}: {error[key]}"
-                for key in ("code", "status", "message")
-                if error.get(key) not in (None, "")
-            ]
-            if details:
-                return "; ".join(details)[:400]
-        elif isinstance(error, str) and error.strip():
-            return " ".join(error.split())[:400]
+    def extract(value: object) -> str | None:
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                detail = extract(item)
+                if detail:
+                    return detail
+            return None
+        if isinstance(value, str):
+            return " ".join(value.split()) or None
+        if not isinstance(value, dict):
+            return None
+
+        nested = value.get("error")
+        if nested is not None:
+            detail = extract(nested)
+            if detail:
+                return detail
+
+        details = [
+            f"{key}: {value[key]}"
+            for key in ("code", "status", "message")
+            if value.get(key) not in (None, "")
+        ]
+        return "; ".join(details) or None
+
+    detail = extract(body)
+    if detail:
+        return detail[:400]
 
     message = getattr(exc, "message", None)
     if isinstance(message, str) and message.strip():
