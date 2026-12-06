@@ -1,7 +1,28 @@
 from PIL import Image
+import re
 import streamlit as st
 
 from backend.services.vision import classify_resnet18, detect_yolov8n
+
+
+_DOG_BREEDS = (
+    "retriever", "terrier", "spaniel", "shepherd", "poodle", "collie", "bulldog",
+    "mastiff", "hound", "beagle", "boxer", "chihuahua", "dachshund", "doberman",
+    "pinscher", "schnauzer", "pug", "rottweiler", "wolfhound", "malamute", "husky",
+    "corgi", "dalmatian", "samoyed", "chow", "whippet", "greyhound", "basenji",
+    "briard", "kelpie", "vizsla", "weimaraner", "papillon", "pekinese", "pomeranian",
+    "affenpinscher", "borzoi", "saluki", "lhasa", "shih-tzu", "eskimo dog",
+)
+_CAT_TERMS = ("cat", "kitten", "tabby", "siamese", "persian cat", "lynx", "cougar", "leopard", "tiger", "lion", "jaguar")
+
+
+def _animal_group(label: str) -> str | None:
+    normalized = label.casefold()
+    if re.search(r"\bdog\b", normalized) or any(term in normalized for term in _DOG_BREEDS):
+        return "DOG"
+    if any(term in normalized for term in _CAT_TERMS):
+        return "CAT"
+    return None
 
 
 def _upload_image(key: str):
@@ -32,6 +53,16 @@ def render_cnn() -> None:
                 predictions = classify_resnet18(image)
                 best = predictions.iloc[0]
                 st.success(f"Top prediction: {best['Class']} ({best['Confidence']:.2f}%)")
+                animal_predictions = [
+                    (row["Class"], _animal_group(str(row["Class"])), float(row["Confidence"]))
+                    for _, row in predictions.iterrows()
+                ]
+                animal_predictions = [item for item in animal_predictions if item[1]]
+                if animal_predictions:
+                    label, group, confidence = animal_predictions[0]
+                    st.info(f"Dog/cat classification: {group} — {label} ({confidence:.2f}%).")
+                else:
+                    st.info("Top ResNet-18 predictions do not clearly match a dog or cat category.")
                 st.dataframe(predictions, use_container_width=True, hide_index=True)
             except Exception as exc:
                 st.error(f"ResNet-18 inference failed: {exc}")
@@ -54,4 +85,3 @@ def render_yolo() -> None:
             except Exception as exc:
                 st.error(f"YOLOv8 inference failed: {exc}")
                 st.caption("The first run downloads the pretrained yolov8n.pt weights and can take longer.")
-
