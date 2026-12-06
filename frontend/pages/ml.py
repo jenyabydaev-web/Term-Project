@@ -51,12 +51,12 @@ def render() -> None:
         left, right = st.columns(2)
         left.metric("Rows", f"{len(data):,}")
         right.metric("Columns", len(data.columns))
-        st.dataframe(summarize(data), use_container_width=True, hide_index=True)
+        st.dataframe(summarize(data), width="stretch", hide_index=True)
         st.subheader("Survival by passenger class")
         chart_data = data.groupby("Pclass", as_index=False)["Survived"].mean()
         st.bar_chart(chart_data, x="Pclass", y="Survived")
         st.subheader("Sample rows")
-        st.dataframe(data.head(10), use_container_width=True, hide_index=True)
+        st.dataframe(data.head(10), width="stretch", hide_index=True)
 
         try:
             baseline = load_genderclass_baseline()
@@ -83,7 +83,7 @@ def render() -> None:
             st.subheader(f"Most common names in {year}")
             top_names = names.nlargest(15, "Births").sort_values("Births")
             st.bar_chart(top_names, x="Name", y="Births", color="Sex")
-            st.dataframe(names.sort_values("Births", ascending=False).head(15), use_container_width=True, hide_index=True)
+            st.dataframe(names.sort_values("Births", ascending=False).head(15), width="stretch", hide_index=True)
 
             st.subheader("Historical trend for one name")
             trend_col, sex_col = st.columns([2, 1])
@@ -102,7 +102,7 @@ def render() -> None:
             with st.spinner("Training and comparing models..."):
                 try:
                     results = compare_models(data)
-                    st.dataframe(results, use_container_width=True, hide_index=True)
+                    st.dataframe(results, width="stretch", hide_index=True)
                     if not results.empty:
                         best = results.sort_values("F1", ascending=False).iloc[0]
                         st.success(f"Best baseline by F1: {best['Model']} (F1 = {best['F1']:.3f})")
@@ -113,7 +113,7 @@ def render() -> None:
                 try:
                     tuned_result, best_params = tune_xgboost(data)
                     st.subheader("Tuned XGBoost result")
-                    st.dataframe(tuned_result, use_container_width=True, hide_index=True)
+                    st.dataframe(tuned_result, width="stretch", hide_index=True)
                     st.json(best_params)
                 except Exception as exc:
                     st.error(f"XGBoost tuning failed: {exc}")
@@ -134,7 +134,7 @@ def render() -> None:
                     cols[1].metric("Rows compared", summary["Rows compared"])
                     cols[2].metric("Agreement with baseline", f"{summary['Agreement with baseline']:.1%}")
                     cols[3].metric("Model / baseline survival share", f"{summary['Selected model survival share']:.1%} / {summary['Baseline survival share']:.1%}")
-                    st.dataframe(comparison.head(20), use_container_width=True, hide_index=True)
+                    st.dataframe(comparison.head(20), width="stretch", hide_index=True)
                 except Exception as exc:
                     st.error(f"Could not compare the test predictions: {exc}")
 
