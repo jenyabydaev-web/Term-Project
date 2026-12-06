@@ -4,4 +4,7 @@ __pycache__/
 .env
 .streamlit/secrets.toml
 data/*.csv
+data/*.db
+data/*.sqlite3
 *.pkl
+
