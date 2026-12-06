@@ -102,20 +102,40 @@ The LangChain agent uses `ChatOpenAI`, `create_tool_calling_agent`, and `AgentEx
 
 ## Streamlit and deployment
 
-The Streamlit Community Cloud app can host the user interface. To use the dashboard, webhook simulator, saved status history, and settings there, deploy the FastAPI service separately and add its URL as `FASTAPI_BASE_URL` under Streamlit app **Manage app → Settings → Secrets**. Add `GEMINI_API_KEY` to the FastAPI service environment. Add `GEMINI_API_KEY` to Streamlit Secrets as well for the standalone draft generator and RAG page.
+### Public deployments
 
-### Deploy the FastAPI API on Render
+- Streamlit application: https://term-project-tfmehl4uqjyrynukvabynq.streamlit.app
+- FastAPI API: https://term-project-api-oregon.onrender.com
+- API health check: https://term-project-api-oregon.onrender.com/health
 
-The repository includes `render.yaml` and a small `Dockerfile.api` for the API-only service. In Render, create a new Blueprint from this GitHub repository, provide `GEMINI_API_KEY` when prompted, and deploy the `term-project-api` web service. After it is live, copy its public `onrender.com` URL into Streamlit Cloud Secrets as `FASTAPI_BASE_URL`. Keep `GEMINI_API_KEY` in Streamlit Secrets too. The free Render service can sleep when idle and uses temporary storage, so its SQLite comment history may reset after it sleeps or restarts.
+The active API is a Docker web service in Render's Oregon region. It was created separately because Google Gemini rejected requests from the previous service's outbound address with a location eligibility error. The Oregon service has been confirmed live and successfully processed a webhook comment.
 
-For example, Streamlit Secrets can contain:
+### Recreate the current Render API deployment
+
+Create a new **Web Service** from this repository and configure:
+
+- Branch: `main`
+- Runtime: Docker
+- Region: Oregon
+- Root Directory: leave blank
+- Docker Build Context Directory: `.`
+- Dockerfile Path: `./Dockerfile.api`
+- Health Check Path: `/health`
+- Free instance
+- Environment variables: `GEMINI_API_KEY` (secret) and `DATABASE_PATH=/tmp/comments.db`
+
+The current `render.yaml` Blueprint still specifies the old Singapore region. Use the manual Web Service settings above when recreating the currently working Oregon deployment. Render does not allow changing the region of an existing service, so create a new service for another region.
+
+### Connect Streamlit to FastAPI
+
+In Streamlit Cloud, open **Manage app → Settings → Secrets** and set:
 
 ```toml
-FASTAPI_BASE_URL = "https://your-api-service.example"
+FASTAPI_BASE_URL = "https://term-project-api-oregon.onrender.com"
 GEMINI_API_KEY = "your-key"
 ```
 
-Never commit API keys or `.env`. On a cloud host, point `DATABASE_PATH` at that host's persistent disk if comment history should survive service replacement. A free container's temporary filesystem may be reset by its host.
+The API key is also required in the Render service environment. Never commit API keys or `.env`. The free Render service can sleep when idle and uses temporary storage, so its SQLite comment history may reset after it sleeps, restarts, or is replaced.
 
 ## Data analysis and AI modules
 
