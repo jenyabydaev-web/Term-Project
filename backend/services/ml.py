@@ -18,6 +18,15 @@ from xgboost import XGBClassifier
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 TRAIN_URL = "https://raw.githubusercontent.com/wesm/pydata-book/3rd-edition/datasets/titanic/train.csv"
 BASELINE_URL = "https://raw.githubusercontent.com/wesm/pydata-book/3rd-edition/datasets/titanic/genderclassmodel.csv"
+TEST_URL = "https://raw.githubusercontent.com/wesm/pydata-book/3rd-edition/datasets/titanic/test.csv"
+
+TITLE_MAP = {
+    "Mr": "Mr", "Mrs": "Mrs", "Miss": "Miss", "Master": "Master",
+    "Mlle": "Miss", "Ms": "Miss", "Mme": "Mrs",
+    "Lady": "Rare", "Countess": "Rare", "Capt": "Rare", "Col": "Rare",
+    "Don": "Rare", "Dona": "Rare", "Dr": "Rare", "Major": "Rare",
+    "Rev": "Rare", "Sir": "Rare", "Jonkheer": "Rare",
+}
 
 
 def load_titanic() -> pd.DataFrame:
@@ -34,6 +43,50 @@ def load_genderclass_baseline() -> pd.DataFrame:
     return pd.read_csv(BASELINE_URL)
 
 
+def load_titanic_test() -> pd.DataFrame:
+    local = DATA_DIR / "test.csv"
+    if local.exists():
+        return pd.read_csv(local)
+    return pd.read_csv(TEST_URL)
+
+
+def _prepare_features(data: pd.DataFrame) -> pd.DataFrame:
+    features = data.drop(
+        columns=["Survived", "PassengerId", "Name", "Ticket", "Cabin"],
+        errors="ignore",
+    ).copy()
+    if "Name" in data.columns:
+        extracted = data["Name"].astype(str).str.extract(r",\s*([A-Za-z]+)\.", expand=False)
+        features["Title"] = extracted.map(TITLE_MAP).fillna("Rare")
+    elif "Title" in features.columns:
+        features["Title"] = features["Title"].map(TITLE_MAP).fillna(features["Title"])
+    return features
+
+
+def _preprocessor(features: pd.DataFrame) -> ColumnTransformer:
+    numeric = features.select_dtypes(include="number").columns.tolist()
+    categorical = features.select_dtypes(exclude="number").columns.tolist()
+    return ColumnTransformer([
+        ("numeric", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeric),
+        ("categorical", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
+    ])
+
+
+def _candidate_models() -> dict[str, object]:
+    return {
+        "KNN": KNeighborsClassifier(n_neighbors=5),
+        "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
+        "Naive Bayes": GaussianNB(),
+        "Decision Tree": DecisionTreeClassifier(random_state=42),
+        "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
+        "XGBoost": XGBClassifier(
+            n_estimators=200, max_depth=4, learning_rate=0.05,
+            subsample=0.9, colsample_bytree=0.9,
+            eval_metric="logloss", random_state=42, n_jobs=1,
+        ),
+    }
+
+
 def summarize(data: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({
         "Column": data.columns,
@@ -46,26 +99,8 @@ def summarize(data: pd.DataFrame) -> pd.DataFrame:
 
 def compare_models(data: pd.DataFrame) -> pd.DataFrame:
     target = data["Survived"].astype(int)
-    features = data.drop(columns=["Survived", "PassengerId", "Name", "Ticket", "Cabin"], errors="ignore")
-    numeric = features.select_dtypes(include="number").columns.tolist()
-    categorical = features.select_dtypes(exclude="number").columns.tolist()
-
-    preprocess = ColumnTransformer([
-        ("numeric", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeric),
-        ("categorical", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
-    ])
-    candidates = {
-        "KNN": KNeighborsClassifier(n_neighbors=5),
-        "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
-        "Naive Bayes": GaussianNB(),
-        "Decision Tree": DecisionTreeClassifier(random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
-        "XGBoost": XGBClassifier(
-            n_estimators=200, max_depth=4, learning_rate=0.05,
-            subsample=0.9, colsample_bytree=0.9,
-            eval_metric="logloss", random_state=42, n_jobs=1,
-        ),
-    }
+    features = _prepare_features(data)
+    candidates = _candidate_models()
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     scoring = {
         "Recall": "recall",
@@ -76,7 +111,7 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
     }
     rows = []
     for name, estimator in candidates.items():
-        model = make_pipeline(preprocess, estimator)
+        model = make_pipeline(_preprocessor(features), estimator)
         fold_results = cross_validate(
             model, features, target, cv=cv, scoring=scoring, n_jobs=1, error_score="raise"
         )
@@ -89,15 +124,9 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
 def tune_xgboost(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
     """Tune a small XGBoost search space and report the best 5-fold result."""
     target = data["Survived"].astype(int)
-    features = data.drop(columns=["Survived", "PassengerId", "Name", "Ticket", "Cabin"], errors="ignore")
-    numeric = features.select_dtypes(include="number").columns.tolist()
-    categorical = features.select_dtypes(exclude="number").columns.tolist()
-    preprocess = ColumnTransformer([
-        ("numeric", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeric),
-        ("categorical", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
-    ])
+    features = _prepare_features(data)
     pipeline = make_pipeline(
-        preprocess,
+        _preprocessor(features),
         XGBClassifier(eval_metric="logloss", random_state=42, n_jobs=1),
     )
     parameter_options = {
@@ -131,4 +160,50 @@ def tune_xgboost(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
     result = pd.DataFrame([{"Model": "XGBoost tuned", **metrics}])
     return result, search.best_params_
 
+
+def fit_best_predictor(data: pd.DataFrame) -> tuple[str, object]:
+    """Select the highest-F1 5-fold candidate and fit it on all labeled rows."""
+    results = compare_models(data)
+    selected_name = str(results.iloc[0]["Model"])
+    features = _prepare_features(data)
+    target = data["Survived"].astype(int)
+    estimator = _candidate_models()[selected_name]
+    model = make_pipeline(_preprocessor(features), estimator)
+    model.fit(features, target)
+    return selected_name, model
+
+
+def predict_survival(model, passenger: dict[str, object]) -> tuple[int, float]:
+    row = _prepare_features(pd.DataFrame([passenger]))
+    probability = float(model.predict_proba(row)[0, 1])
+    return int(probability >= 0.5), probability
+
+
+def compare_test_predictions_to_baseline(
+    train_data: pd.DataFrame,
+) -> tuple[dict[str, str | float | int], pd.DataFrame]:
+    test_data = load_titanic_test()
+    baseline = load_genderclass_baseline()
+    if "Survived" not in baseline.columns:
+        raise ValueError("genderclassmodel.csv must contain a Survived prediction column.")
+    if len(test_data) != len(baseline):
+        raise ValueError("test.csv and genderclassmodel.csv have different row counts.")
+    model_name, model = fit_best_predictor(train_data)
+    predictions = model.predict(_prepare_features(test_data)).astype(int)
+    reference = baseline["Survived"].astype(int).to_numpy()
+    agreement = float((predictions == reference).mean())
+    comparison = pd.DataFrame({
+        "PassengerId": test_data.get("PassengerId", pd.Series(range(1, len(test_data) + 1))),
+        "XGBoost prediction": predictions,
+        "Gender/class baseline": reference,
+        "Same prediction": predictions == reference,
+    })
+    summary = {
+        "Selected model": model_name,
+        "Rows compared": int(len(test_data)),
+        "Agreement with baseline": agreement,
+        "Selected model survival share": float(predictions.mean()),
+        "Baseline survival share": float(reference.mean()),
+    }
+    return summary, comparison
 
