@@ -1,22 +1,139 @@
-# AI & Data Lab
+# AI & Data Lab — semester project
 
-Semester web application with Titanic model comparison, US baby-name EDA, ResNet-18 classification, YOLOv8 Nano detection, a Gemini comment-reply assistant, and document Q&A (RAG).
+Integrated Streamlit and FastAPI application for Titanic analysis, US baby-name EDA, image classification, object detection, Gemini comment replies, and document Q&A.
+
+## Project structure
+
+```text
+app.py                         Streamlit entry point
+Dockerfile                     Streamlit container image
+Dockerfile.api                 Lightweight FastAPI container image
+docker-compose.yml             Local two-service launch
+render.yaml                    Render API deployment blueprint
+requirements.txt               Full Streamlit application dependencies
+requirements-api.txt           FastAPI service dependencies
+requirements-dev.txt           FastAPI and acceptance-test dependencies
+backend/
+  main.py                      FastAPI routes and background comment processing
+  schemas.py                   Pydantic request and settings schemas
+  storage.py                   SQLite persistence and status history
+  services/
+    comment_agent.py           LangChain agent, Gemini-compatible ChatOpenAI, FAQ tool
+    gemini.py                  Gemini text generation and embeddings for RAG
+    ml.py                       Titanic EDA, cross-validation, and model search
+    vision.py                   ResNet-18 and YOLOv8 Nano inference
+    rag.py                      PDF/TXT extraction, chunking, embedding, retrieval
+frontend/pages/
+  ai_tools.py                  Comment dashboard, webhook simulator, settings, RAG
+  ml.py                        Titanic and baby-name analysis views
+  vision.py                    CNN and YOLO upload views
+  home.py                      Project overview
+tests/
+  test_webhook_api.py          Webhook, duplicate, settings, failure, and tool checks
+```
+
+## Technologies
+
+- Python, FastAPI, Pydantic, Streamlit, requests, SQLite
+- LangChain `0.3.x`, `langchain-core` `0.3.81+`, and `langchain-openai` `0.3.x`
+- Gemini API through Google's OpenAI-compatible Chat Completions endpoint for the comment agent and RAG answers; `google-genai` for RAG embeddings
+- scikit-learn, XGBoost, PyTorch/torchvision, Ultralytics YOLOv8 Nano
+
+The Gemini API key is used as the `ChatOpenAI` key with `base_url=https://generativelanguage.googleapis.com/v1beta/openai/`. This keeps the assignment's Gemini requirement and its supplementary `ChatOpenAI`/LangChain agent requirement on the same provider.
 
 ## Local run
 
-Install dependencies with `pip install -r requirements.txt`, then start the Streamlit interface with `streamlit run app.py`.
+1. Use Python 3.12 and install dependencies: `pip install -r requirements.txt`.
+2. Copy `.env.example` to `.env` and replace the Gemini API key placeholder. The sample also connects the Streamlit app to FastAPI at `http://localhost:8000`.
+3. Start FastAPI in one terminal: `uvicorn backend.main:app --reload --port 8000`.
+4. Start Streamlit in a second terminal: `streamlit run app.py`.
+5. Open the app at `http://localhost:8501`; FastAPI health and API documentation are at `http://localhost:8000/health` and `http://localhost:8000/docs`.
 
-Start the FastAPI service separately with `uvicorn backend.main:app --reload --port 8000`. Its health endpoint is `/health`.
+The default SQLite database is `data/comments.db`. `DATABASE_PATH` can point to a different location. FastAPI creates the database and tables when the service starts.
 
-## Run with Docker
+## Docker run
 
-Copy `.env.example` to `.env`, add your Gemini API key, then run `docker compose up --build`. Open Streamlit at `http://localhost:8501` and the FastAPI docs at `http://localhost:8000/docs`. The Streamlit comment assistant calls the FastAPI webhook when `FASTAPI_BASE_URL` is configured; otherwise it calls Gemini directly. Stop both services with `Ctrl+C`.
+1. Copy `.env.example` to `.env` and add the Gemini API key.
+2. Run `docker compose up --build`.
+3. Open Streamlit at `http://localhost:8501` and FastAPI at `http://localhost:8000/docs`.
 
-The app loads Titanic `train.csv` from the project `data/` folder when present, otherwise it reads the public raw CSV from the course data repository. It also shows the `genderclassmodel.csv` baseline forecast; that file is a prediction file, not the hidden ground truth for `test.csv`.
+Docker Compose stores SQLite data in the `api_data` named volume. Stop the services with `Ctrl+C`.
 
-## Deployment
+## Automated checks
 
-The Streamlit entry point is `app.py`. Connect this repository in Streamlit Community Cloud and select that file as the app entry point. Add `GEMINI_API_KEY = "your-key"` under Manage app → Settings → Secrets. Never commit the key.
+Install the development test tools and run the backend checks:
 
-The Gemini comment assistant generates a draft and does not publish replies. RAG supports text-based PDF and UTF-8 TXT files; embeddings and the vector index live in the current Streamlit session. Scanned PDFs need OCR before upload. FastAPI also provides `POST /webhook/comment`, which returns a generated reply draft. For a split cloud deployment, set `FASTAPI_BASE_URL` in Streamlit Cloud Secrets and `GEMINI_API_KEY` on the API service. Set `GEMINI_API_KEY` in Streamlit Cloud Secrets too if RAG or direct Gemini fallback is needed. Never commit keys.
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
 
+The backend tests use a temporary SQLite file and mocked Gemini responses, so they do not need a real API key or make paid model calls. The development requirements install only the backend and test dependencies.
+
+## Comment webhook and API
+
+`POST /webhook/comment` accepts a comment event. Required fields are `comment_id`, `post_id`, `author`, and `content`; `platform` is optional, while `tone` and `extra_context` can also be supplied. Invalid or missing fields receive FastAPI's 422 response. The endpoint stores the event and responds with HTTP 202. When automatic generation is enabled, the background worker changes the status from `pending` to `processing`, then to `completed` or `failed`.
+
+Example request:
+
+```json
+{
+  "comment_id": "cmt-1001",
+  "post_id": "post-213",
+  "platform": "Instagram",
+  "author": "user_01",
+  "content": "Можно подробнее рассказать об этом?",
+  "tone": "Дружелюбный",
+  "extra_context": ""
+}
+```
+
+Available routes:
+
+- `POST /webhook/comment` — receive a comment and queue reply generation
+- `GET /api/comments?limit=200` — list comments, reply history, and status counts
+- `GET /api/comments/{comment_id}` — view one comment and its processing details
+- `GET /api/settings` and `PATCH /api/settings` — read or update auto-reply and default tone
+- `GET /health` — service health
+
+Submitting an existing `comment_id` returns the stored event and does not generate a second reply. If auto-reply is disabled, the event is kept as `pending` and Gemini is not called. The generated reply is a draft: the app does not publish to social networks.
+
+The LangChain agent uses `ChatOpenAI`, `create_tool_calling_agent`, and `AgentExecutor`. Its custom `lookup_reply_guidance` tool checks built-in safe-response guidance about pricing, returns, delivery, and general questions. The result is included in the model context; the comment is treated as untrusted text. Transient Gemini capacity errors can trigger a fallback to another configured Gemini model.
+
+## Streamlit and deployment
+
+The Streamlit Community Cloud app can host the user interface. To use the dashboard, webhook simulator, saved status history, and settings there, deploy the FastAPI service separately and add its URL as `FASTAPI_BASE_URL` under Streamlit app **Manage app → Settings → Secrets**. Add `GEMINI_API_KEY` to the FastAPI service environment. Add `GEMINI_API_KEY` to Streamlit Secrets as well for the standalone draft generator and RAG page.
+
+### Deploy the FastAPI API on Render
+
+The repository includes `render.yaml` and a small `Dockerfile.api` for the API-only service. In Render, create a new Blueprint from this GitHub repository, provide `GEMINI_API_KEY` when prompted, and deploy the `term-project-api` web service. After it is live, copy its public `onrender.com` URL into Streamlit Cloud Secrets as `FASTAPI_BASE_URL`. Keep `GEMINI_API_KEY` in Streamlit Secrets too. The free Render service can sleep when idle and uses temporary storage, so its SQLite comment history may reset after it sleeps or restarts.
+
+For example, Streamlit Secrets can contain:
+
+```toml
+FASTAPI_BASE_URL = "https://your-api-service.example"
+GEMINI_API_KEY = "your-key"
+```
+
+Never commit API keys or `.env`. On a cloud host, point `DATABASE_PATH` at that host's persistent disk if comment history should survive service replacement. A free container's temporary filesystem may be reset by its host.
+
+## Data analysis and AI modules
+
+- Machine Learning: Titanic exploratory analysis and six classifiers compared with stratified 5-fold metrics (recall, F1, AUROC, PR-AUC); XGBoost tuning; US baby-name EDA from annual files in the book's repository.
+- CNN: pretrained ImageNet ResNet-18 inference on an uploaded image, with top predictions and confidence.
+- YOLO: pretrained YOLOv8 Nano inference, annotated output image, class, confidence, and bounding box.
+- RAG: upload text-based PDF or UTF-8 TXT files, split into overlapping chunks, create Gemini embeddings through LangChain's embedding interface, retrieve with LangChain `InMemoryVectorStore`, and answer from those passages with source references. The vector index is held in the Streamlit session; scanned PDFs need OCR.
+- Titanic files: `train.csv` is the training set. `genderclassmodel.csv` is a baseline prediction file for `test.csv`, not hidden ground truth. Any comparison to it should be described as prediction agreement, not as test accuracy.
+
+## Manual acceptance checklist
+
+1. Send a valid event in the webhook simulator; confirm the 202 response and that the comment appears in the dashboard.
+2. Send the same `comment_id` again; confirm it is marked as duplicate and is not generated twice.
+3. Send a request with a required field missing from `/docs`; confirm a 4xx response.
+4. Turn auto-reply off in System Settings and send another event; confirm it stays `pending`.
+5. Turn auto-reply on and send a fresh event; confirm the final status and reply appear in history. If Gemini fails, confirm the event is `failed` with an error summary.
+6. Change the default tone and reload `/api/settings`; confirm the saved value is returned by FastAPI.
+
+The repository also includes automated checks for valid and invalid webhook input, status changes, duplicate IDs, disabled auto-reply, provider failure, settings use, and custom-tool registration/context.
+
+The Streamlit Cloud app entry point is `app.py`. The instructor's CNN/YOLO notebook and Titanic example script are reference materials; production code is organized under `backend/services` and `frontend/pages`.
