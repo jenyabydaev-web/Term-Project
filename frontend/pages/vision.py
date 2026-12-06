@@ -36,7 +36,7 @@ def _upload_image(key: str):
         return None
     try:
         image = Image.open(uploaded).convert("RGB")
-        st.image(image, caption="Uploaded image", use_container_width=True)
+        st.image(image, caption="Uploaded image", width="stretch")
         return image
     except Exception as exc:
         st.error(f"Could not open this image: {exc}")
@@ -63,7 +63,7 @@ def render_cnn() -> None:
                     st.info(f"Dog/cat classification: {group} — {label} ({confidence:.2f}%).")
                 else:
                     st.info("Top ResNet-18 predictions do not clearly match a dog or cat category.")
-                st.dataframe(predictions, use_container_width=True, hide_index=True)
+                st.dataframe(predictions, width="stretch", hide_index=True)
             except Exception as exc:
                 st.error(f"ResNet-18 inference failed: {exc}")
                 st.caption("The first run downloads pretrained model weights and can take longer.")
@@ -77,11 +77,11 @@ def render_yolo() -> None:
         with st.spinner("Loading YOLOv8 Nano and detecting objects..."):
             try:
                 annotated, detections = detect_yolov8n(image)
-                st.image(annotated, caption="YOLOv8 detections", use_container_width=True)
+                st.image(annotated, caption="YOLOv8 detections", width="stretch")
                 if detections.empty:
                     st.info("No objects were detected above the model's confidence threshold.")
                 else:
-                    st.dataframe(detections, use_container_width=True, hide_index=True)
+                    st.dataframe(detections, width="stretch", hide_index=True)
             except Exception as exc:
                 st.error(f"YOLOv8 inference failed: {exc}")
                 st.caption("The first run downloads the pretrained yolov8n.pt weights and can take longer.")
