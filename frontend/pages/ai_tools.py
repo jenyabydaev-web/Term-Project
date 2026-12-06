@@ -102,7 +102,7 @@ def _render_comment_dashboard() -> None:
         for row in items
         if isinstance(row, dict)
     ]
-    st.dataframe(display_rows, use_container_width=True, hide_index=True)
+    st.dataframe(display_rows, width="stretch", hide_index=True)
     ids = [str(row.get("comment_id", "")) for row in items if isinstance(row, dict)]
     if ids:
         selected_id = st.selectbox("Подробности и история конкретного ответа", ids)
@@ -311,6 +311,6 @@ def render_document_qa() -> None:
                         st.markdown("### Ответ")
                         st.write(answer)
                         with st.expander("Найденные фрагменты и сходство"):
-                            st.dataframe(refs, use_container_width=True, hide_index=True)
+                            st.dataframe(refs, width="stretch", hide_index=True)
                     except Exception as exc:
                         st.error(f"Не удалось получить ответ: {exc}")
