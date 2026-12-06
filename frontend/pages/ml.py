@@ -1,6 +1,15 @@
 import streamlit as st
 
-from backend.services.ml import load_titanic, load_genderclass_baseline, compare_models, summarize, tune_xgboost
+from backend.services.ml import (
+    compare_models,
+    compare_test_predictions_to_baseline,
+    fit_best_predictor,
+    load_genderclass_baseline,
+    load_titanic,
+    predict_survival,
+    summarize,
+    tune_xgboost,
+)
 from backend.services.babynames import load_babynames, name_timeline
 
 
@@ -19,6 +28,11 @@ def _name_timeline(name: str, sex: str):
     return name_timeline(name, sex)
 
 
+@st.cache_resource(show_spinner="Selecting the best 5-fold model and fitting it on Titanic training data...")
+def _best_predictor():
+    return fit_best_predictor(_load_data())
+
+
 def render() -> None:
     st.title("Machine Learning · Titanic")
     st.caption("Exploratory analysis and stratified 5-fold comparison of classification models.")
@@ -30,7 +44,9 @@ def render() -> None:
         st.caption("Check the internet connection or place train.csv in the data/ folder.")
         return
 
-    overview, baby_names_tab, missing = st.tabs(["Titanic overview", "Baby names EDA", "Model comparison"])
+    overview, baby_names_tab, missing, prediction_tab = st.tabs(
+        ["Titanic overview", "Baby names EDA", "Model comparison", "Survival prediction"]
+    )
     with overview:
         left, right = st.columns(2)
         left.metric("Rows", f"{len(data):,}")
@@ -102,4 +118,60 @@ def render() -> None:
                 except Exception as exc:
                     st.error(f"XGBoost tuning failed: {exc}")
 
+        st.subheader("Compare selected model with the provided test baseline")
+        st.caption(
+            "The provided genderclassmodel.csv file contains baseline predictions, not hidden true labels. "
+            "This section reports prediction agreement, not test accuracy."
+        )
+        if st.button("Compare predictions on test.csv"):
+            with st.spinner("Fitting the best 5-fold model and comparing 418 test predictions..."):
+                try:
+                    summary, comparison = compare_test_predictions_to_baseline(data)
+                    model_name = summary.pop("Selected model")
+                    st.success(f"Selected model by mean F1: {model_name}")
+                    cols = st.columns(4)
+                    cols[0].metric("Model", model_name)
+                    cols[1].metric("Rows compared", summary["Rows compared"])
+                    cols[2].metric("Agreement with baseline", f"{summary['Agreement with baseline']:.1%}")
+                    cols[3].metric("Model / baseline survival share", f"{summary['Selected model survival share']:.1%} / {summary['Baseline survival share']:.1%}")
+                    st.dataframe(comparison.head(20), use_container_width=True, hide_index=True)
+                except Exception as exc:
+                    st.error(f"Could not compare the test predictions: {exc}")
+
+    with prediction_tab:
+        st.subheader("Titanic passenger survival prediction")
+        st.caption("The selected model is chosen by mean F1 across stratified 5-fold validation, then fitted on train.csv.")
+        with st.form("titanic_prediction_form"):
+            left, right = st.columns(2)
+            pclass = left.selectbox("Ticket class (Pclass)", [1, 2, 3], index=2)
+            sex = left.radio("Sex", ["male", "female"], horizontal=True)
+            age = left.slider("Age", 0, 80, 29)
+            sibsp = left.slider("Siblings / spouses aboard (SibSp)", 0, 8, 0)
+            parch = left.slider("Parents / children aboard (Parch)", 0, 6, 0)
+            fare = right.number_input("Fare", min_value=0.0, max_value=600.0, value=15.0, step=1.0)
+            embarked = right.radio("Embarked", ["S", "C", "Q"], horizontal=True)
+            title = right.selectbox("Title", ["Mr", "Mrs", "Miss", "Master", "Rare"])
+            predict = st.form_submit_button("Predict survival", type="primary")
+
+        if predict:
+            passenger = {
+                "Pclass": pclass,
+                "Sex": sex,
+                "Age": age,
+                "SibSp": sibsp,
+                "Parch": parch,
+                "Fare": fare,
+                "Embarked": embarked,
+                "Title": title,
+            }
+            try:
+                with st.spinner("Loading the selected model and calculating the prediction..."):
+                    selected_name, model = _best_predictor()
+                    survived, probability = predict_survival(model, passenger)
+                st.success(f"Prediction complete with {selected_name}.")
+                result_col, probability_col = st.columns(2)
+                result_col.metric("Prediction", "Survived" if survived else "Did not survive")
+                probability_col.metric("Survival probability", f"{probability:.1%}")
+            except Exception as exc:
+                st.error(f"Could not predict survival: {exc}")
 
