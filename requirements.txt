@@ -6,9 +6,9 @@ pandas>=2.2,<4.0
 scikit-learn>=1.5,<2.0
 xgboost>=2.1,<4.0
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.13.0+cpu
-torchvision==0.28.0+cpu
-ultralytics>=8.4,<9.0
+torch==2.14.1
+torchvision==0.29.1
+ultralytics>=8.4.228,<9.0
 Pillow>=10,<13
 google-genai>=2.34,<3.0
 pypdf>=5.0,<7.0
