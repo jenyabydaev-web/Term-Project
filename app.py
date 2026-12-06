@@ -1,4 +1,7 @@
 import streamlit as st
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from frontend.pages.home import render as render_home
 from frontend.pages.ml import render as render_ml
