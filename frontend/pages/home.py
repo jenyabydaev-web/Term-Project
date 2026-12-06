@@ -19,5 +19,8 @@ def render() -> None:
             st.markdown(f"**{name}**")
             st.caption(description)
 
-    st.info("All five project modules are connected: Titanic analysis, image classification, object detection, Gemini comment replies, and document Q&A.")
+    st.info(
+        "All five module pages are included. Gemini features need an API key; the webhook dashboard, "
+        "comment history, and settings also need the FastAPI service URL."
+    )
 
