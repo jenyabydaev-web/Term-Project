@@ -194,7 +194,7 @@ def compare_test_predictions_to_baseline(
     agreement = float((predictions == reference).mean())
     comparison = pd.DataFrame({
         "PassengerId": test_data.get("PassengerId", pd.Series(range(1, len(test_data) + 1))),
-        "XGBoost prediction": predictions,
+        "Selected model prediction": predictions,
         "Gender/class baseline": reference,
         "Same prediction": predictions == reference,
     })
