@@ -35,7 +35,7 @@ tests/
 ## Technologies
 
 - Python, FastAPI, Pydantic, Streamlit, requests, SQLite
-- LangChain `0.3.x`, `langchain-core` `0.3.81+`, and `langchain-openai` `0.3.x`
+- LangChain `1.x`, `langchain-classic` `1.x` for the required `AgentExecutor` API, `langchain-core` `1.x`, and `langchain-openai` `1.x`
 - Gemini API through Google's OpenAI-compatible Chat Completions endpoint for the comment agent and RAG answers; `google-genai` for RAG embeddings
 - scikit-learn, XGBoost, PyTorch/torchvision, Ultralytics YOLOv8 Nano
 
