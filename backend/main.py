@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -21,6 +22,38 @@ from backend.storage import (
 )
 
 load_dotenv()
+
+
+logger = logging.getLogger(__name__)
+
+
+def _provider_error_detail(exc: Exception) -> str:
+    """Extract a concise provider error without logging request data or secrets."""
+    body = getattr(exc, "body", None)
+    response = getattr(exc, "response", None)
+    if body is None and response is not None and hasattr(response, "json"):
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+
+    if isinstance(body, dict):
+        error = body.get("error", body)
+        if isinstance(error, dict):
+            details = [
+                f"{key}: {error[key]}"
+                for key in ("code", "status", "message")
+                if error.get(key) not in (None, "")
+            ]
+            if details:
+                return "; ".join(details)[:400]
+        elif isinstance(error, str) and error.strip():
+            return " ".join(error.split())[:400]
+
+    message = getattr(exc, "message", None)
+    if isinstance(message, str) and message.strip():
+        return " ".join(message.split())[:400]
+    return " ".join(str(exc).split())[:400] or exc.__class__.__name__
 
 
 @asynccontextmanager
@@ -61,7 +94,8 @@ def _process_comment(comment_id: str) -> None:
             error_summary=None,
         )
     except Exception as exc:
-        summary = " ".join(str(exc).split())[:400] or exc.__class__.__name__
+        summary = _provider_error_detail(exc)
+        logger.error("Comment reply generation failed (%s): %s", exc.__class__.__name__, summary)
         update_comment(
             comment_id,
             status="failed",
