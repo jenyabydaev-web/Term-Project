@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -28,14 +29,29 @@ logger = logging.getLogger(__name__)
 
 
 def _provider_error_detail(exc: Exception) -> str:
-    """Extract provider error text without logging request data or secrets."""
-    body = getattr(exc, "body", None)
+    """Extract useful provider error details without logging request data."""
     response = getattr(exc, "response", None)
-    if body is None and response is not None and hasattr(response, "json"):
+    candidates: list[object] = []
+
+    body = getattr(exc, "body", None)
+    if body is not None:
+        candidates.append(body)
+
+    if response is not None:
+        if hasattr(response, "json"):
+            try:
+                candidates.append(response.json())
+            except Exception:
+                pass
         try:
-            body = response.json()
+            raw_body = response.text
         except Exception:
-            body = None
+            raw_body = None
+        if isinstance(raw_body, str) and raw_body.strip():
+            try:
+                candidates.append(json.loads(raw_body))
+            except (TypeError, ValueError):
+                candidates.append(raw_body)
 
     def extract(value: object) -> str | None:
         if isinstance(value, (list, tuple)):
@@ -45,7 +61,8 @@ def _provider_error_detail(exc: Exception) -> str:
                     return detail
             return None
         if isinstance(value, str):
-            return " ".join(value.split()) or None
+            normalized = " ".join(value.split())
+            return normalized or None
         if not isinstance(value, dict):
             return None
 
@@ -57,20 +74,28 @@ def _provider_error_detail(exc: Exception) -> str:
 
         details = [
             f"{key}: {value[key]}"
-            for key in ("code", "status", "message")
+            for key in ("code", "status", "message", "type", "param")
             if value.get(key) not in (None, "")
         ]
         return "; ".join(details) or None
 
-    detail = extract(body)
-    if detail:
-        return detail[:400]
+    for candidate in candidates:
+        detail = extract(candidate)
+        if detail and detail.casefold() != "error code: 400":
+            return detail[:600]
+
+    status_code = getattr(exc, "status_code", None)
+    request_id = getattr(exc, "request_id", None)
+    if status_code is not None:
+        details = [f"HTTP {status_code}"]
+        if request_id:
+            details.append(f"request_id: {request_id}")
+        return "; ".join(details)
 
     message = getattr(exc, "message", None)
     if isinstance(message, str) and message.strip():
-        return " ".join(message.split())[:400]
-    return " ".join(str(exc).split())[:400] or exc.__class__.__name__
-
+        return " ".join(message.split())[:600]
+    return " ".join(str(exc).split())[:600] or exc.__class__.__name__
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
