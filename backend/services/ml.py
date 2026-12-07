@@ -1,15 +1,23 @@
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedKFold, cross_validate
-from sklearn.model_selection import RandomizedSearchCV
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.metrics import (
+    average_precision_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    roc_auc_score,
+    roc_curve,
+)
+from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_val_predict, cross_validate
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
@@ -60,6 +68,13 @@ def _prepare_features(data: pd.DataFrame) -> pd.DataFrame:
         features["Title"] = extracted.map(TITLE_MAP).fillna("Rare")
     elif "Title" in features.columns:
         features["Title"] = features["Title"].map(TITLE_MAP).fillna(features["Title"])
+
+    if {"SibSp", "Parch"}.issubset(features.columns):
+        family_size = features["SibSp"].fillna(0) + features["Parch"].fillna(0) + 1
+        features["FamilySize"] = family_size
+        features["IsAlone"] = family_size.eq(1).astype(int)
+    if {"Fare", "FamilySize"}.issubset(features.columns):
+        features["FarePerPerson"] = features["Fare"] / features["FamilySize"].clip(lower=1)
     return features
 
 
@@ -78,7 +93,14 @@ def _candidate_models() -> dict[str, object]:
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Naive Bayes": GaussianNB(),
         "Decision Tree": DecisionTreeClassifier(random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
+        "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=1),
+        "Extra Trees": ExtraTreesClassifier(
+            n_estimators=300, min_samples_leaf=2, random_state=42, n_jobs=1
+        ),
+        "Hist Gradient Boosting": HistGradientBoostingClassifier(
+            max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
+            l2_regularization=1.0, random_state=42,
+        ),
         "XGBoost": XGBClassifier(
             n_estimators=200, max_depth=4, learning_rate=0.05,
             subsample=0.9, colsample_bytree=0.9,
@@ -117,8 +139,84 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
         )
         row = {"Model": name}
         row.update({metric: fold_results[f"test_{metric}"].mean() for metric in scoring})
+        row.update({
+            f"{metric} SD": fold_results[f"test_{metric}"].std(ddof=1)
+            for metric in ("F1", "AUROC", "PR-AUC")
+        })
         rows.append(row)
     return pd.DataFrame(rows).round(4).sort_values("F1", ascending=False).reset_index(drop=True)
+
+
+def cross_validated_diagnostics(
+    data: pd.DataFrame,
+    model_name: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
+    """Create ROC, precision-recall, and confusion-matrix diagnostics from out-of-fold predictions."""
+    candidates = _candidate_models()
+    if model_name not in candidates:
+        raise ValueError(f"Unknown model: {model_name}")
+
+    target = data["Survived"].astype(int)
+    features = _prepare_features(data)
+    model = make_pipeline(_preprocessor(features), candidates[model_name])
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    probabilities = cross_val_predict(
+        model, features, target, cv=cv, method="predict_proba", n_jobs=1
+    )[:, 1]
+    predictions = (probabilities >= 0.5).astype(int)
+
+    matrix = confusion_matrix(target, predictions, labels=[0, 1])
+    confusion = pd.DataFrame(
+        matrix,
+        index=["Actual: did not survive", "Actual: survived"],
+        columns=["Predicted: did not survive", "Predicted: survived"],
+    )
+
+    false_positive_rate, true_positive_rate, _ = roc_curve(target, probabilities)
+    roc_data = pd.DataFrame({
+        "False positive rate": false_positive_rate,
+        "True positive rate": true_positive_rate,
+        "Random baseline": false_positive_rate,
+    })
+    precision, recall, _ = precision_recall_curve(target, probabilities)
+    pr_data = pd.DataFrame({
+        "Recall": recall,
+        "Precision": precision,
+        "No-skill baseline": float(target.mean()),
+    }).sort_values("Recall")
+
+    metrics = {
+        "OOF ROC-AUC": float(roc_auc_score(target, probabilities)),
+        "OOF PR-AUC": float(average_precision_score(target, probabilities)),
+        "OOF F1 at 0.50 threshold": float(f1_score(target, predictions)),
+    }
+    return confusion, roc_data, pr_data, metrics
+
+
+def model_feature_importance(model, top_n: int = 12) -> pd.DataFrame:
+    """Return global feature importance for a fitted pipeline, when supported by its estimator."""
+    estimator = model[-1]
+    if hasattr(estimator, "feature_importances_"):
+        values = np.asarray(estimator.feature_importances_, dtype=float)
+    elif hasattr(estimator, "coef_"):
+        values = np.abs(np.asarray(estimator.coef_, dtype=float)).mean(axis=0)
+    else:
+        return pd.DataFrame(columns=["Feature", "Importance"])
+
+    try:
+        names = model[0].get_feature_names_out()
+    except (AttributeError, ValueError):
+        return pd.DataFrame(columns=["Feature", "Importance"])
+    if len(names) != len(values):
+        return pd.DataFrame(columns=["Feature", "Importance"])
+
+    return (
+        pd.DataFrame({"Feature": names, "Importance": values})
+        .sort_values("Importance", ascending=False)
+        .head(top_n)
+        .sort_values("Importance")
+        .reset_index(drop=True)
+    )
 
 
 def tune_xgboost(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
