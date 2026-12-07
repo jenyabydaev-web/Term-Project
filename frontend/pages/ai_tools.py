@@ -122,9 +122,11 @@ def _render_webhook_simulator() -> None:
         st.error(f"Не удалось прочитать настройки FastAPI: {exc}")
         return
     default_tone = current_settings.get("default_tone", TONES[0])
+    if "webhook_simulator_comment_id" not in st.session_state:
+        st.session_state["webhook_simulator_comment_id"] = f"demo-{int(time.time())}"
     with st.form("webhook_simulator_form"):
         left, right = st.columns(2)
-        comment_id = left.text_input("Comment ID *", value=f"demo-{int(time.time())}")
+        comment_id = left.text_input("Comment ID *", key="webhook_simulator_comment_id")
         post_id = left.text_input("Post ID *", value="post-213")
         author = left.text_input("Автор *", value="user_01")
         platform = right.selectbox("Площадка", ["Instagram", "YouTube", "TikTok", "test"])
