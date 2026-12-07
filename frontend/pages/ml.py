@@ -1,11 +1,14 @@
+import pandas as pd
 import streamlit as st
 
 from backend.services.ml import (
     compare_models,
     compare_test_predictions_to_baseline,
+    cross_validated_diagnostics,
     fit_best_predictor,
     load_genderclass_baseline,
     load_titanic,
+    model_feature_importance,
     predict_survival,
     summarize,
     tune_xgboost,
@@ -52,9 +55,43 @@ def render() -> None:
         left.metric("Rows", f"{len(data):,}")
         right.metric("Columns", len(data.columns))
         st.dataframe(summarize(data), width="stretch", hide_index=True)
-        st.subheader("Survival by passenger class")
-        chart_data = data.groupby("Pclass", as_index=False)["Survived"].mean()
-        st.bar_chart(chart_data, x="Pclass", y="Survived")
+        eda_left, eda_right = st.columns(2)
+        survival_by_class = (
+            data.groupby(["Pclass", "Sex"], as_index=False)["Survived"]
+            .mean()
+            .rename(columns={"Survived": "Survival rate"})
+        )
+        eda_left.subheader("Survival rate by class and sex")
+        eda_left.bar_chart(
+            survival_by_class,
+            x="Pclass",
+            y="Survival rate",
+            color="Sex",
+            stack=False,
+        )
+
+        age_data = data.dropna(subset=["Age"]).copy()
+        age_data["Age group"] = pd.cut(
+            age_data["Age"],
+            bins=[0, 12, 18, 30, 45, 60, 80],
+            labels=["0–12", "13–18", "19–30", "31–45", "46–60", "61–80"],
+            include_lowest=True,
+        )
+        survival_by_age = (
+            age_data.groupby(["Age group", "Sex"], observed=False, as_index=False)["Survived"]
+            .mean()
+            .rename(columns={"Survived": "Survival rate"})
+            .dropna(subset=["Survival rate"])
+        )
+        survival_by_age["Age group"] = survival_by_age["Age group"].astype(str)
+        eda_right.subheader("Survival rate by age and sex")
+        eda_right.bar_chart(
+            survival_by_age,
+            x="Age group",
+            y="Survival rate",
+            color="Sex",
+            stack=False,
+        )
         st.subheader("Sample rows")
         st.dataframe(data.head(10), width="stretch", hide_index=True)
 
@@ -82,7 +119,14 @@ def render() -> None:
 
             st.subheader(f"Most common names in {year}")
             top_names = names.nlargest(15, "Births").sort_values("Births")
-            st.bar_chart(top_names, x="Name", y="Births", color="Sex")
+            st.bar_chart(
+                top_names,
+                x="Births",
+                y="Name",
+                color="Sex",
+                horizontal=True,
+                stack=False,
+            )
             st.dataframe(names.sort_values("Births", ascending=False).head(15), width="stretch", hide_index=True)
 
             st.subheader("Historical trend for one name")
@@ -104,8 +148,63 @@ def render() -> None:
                     results = compare_models(data)
                     st.dataframe(results, width="stretch", hide_index=True)
                     if not results.empty:
-                        best = results.sort_values("F1", ascending=False).iloc[0]
-                        st.success(f"Best baseline by F1: {best['Model']} (F1 = {best['F1']:.3f})")
+                        best = results.iloc[0]
+                        st.success(
+                            f"Best candidate by mean 5-fold F1: {best['Model']} "
+                            f"(F1 = {best['F1']:.3f})"
+                        )
+                        chart_data = results[["Model", "F1", "AUROC", "PR-AUC"]].melt(
+                            id_vars="Model",
+                            var_name="Metric",
+                            value_name="Score",
+                        )
+                        st.subheader("Mean cross-validation scores")
+                        st.bar_chart(
+                            chart_data,
+                            x="Model",
+                            y="Score",
+                            color="Metric",
+                            horizontal=True,
+                            stack=False,
+                            height=420,
+                        )
+                        st.caption(
+                            "The table includes fold-to-fold standard deviations for F1, "
+                            "AUROC, and PR-AUC."
+                        )
+
+                        confusion, roc_data, pr_data, diagnostics = cross_validated_diagnostics(
+                            data, str(best["Model"])
+                        )
+                        st.subheader("Best model: out-of-fold diagnostics")
+                        st.caption(
+                            "Each passenger's diagnostic prediction comes from a fold that "
+                            "excluded that passenger. The confusion matrix uses a 0.50 threshold."
+                        )
+                        metric_cols = st.columns(3)
+                        metric_cols[0].metric("OOF ROC-AUC", f"{diagnostics['OOF ROC-AUC']:.3f}")
+                        metric_cols[1].metric("OOF PR-AUC", f"{diagnostics['OOF PR-AUC']:.3f}")
+                        metric_cols[2].metric(
+                            "OOF F1 at 0.50",
+                            f"{diagnostics['OOF F1 at 0.50 threshold']:.3f}",
+                        )
+                        st.subheader("Confusion matrix")
+                        st.dataframe(confusion, width="stretch")
+                        roc_col, pr_col = st.columns(2)
+                        roc_col.subheader("ROC curve")
+                        roc_col.line_chart(
+                            roc_data,
+                            x="False positive rate",
+                            y=["True positive rate", "Random baseline"],
+                            height=320,
+                        )
+                        pr_col.subheader("Precision-recall curve")
+                        pr_col.line_chart(
+                            pr_data,
+                            x="Recall",
+                            y=["Precision", "No-skill baseline"],
+                            height=320,
+                        )
                 except Exception as exc:
                     st.error(f"Model comparison failed: {exc}")
         if st.button("Tune XGBoost with 5-fold search"):
@@ -172,6 +271,20 @@ def render() -> None:
                 result_col, probability_col = st.columns(2)
                 result_col.metric("Prediction", "Survived" if survived else "Did not survive")
                 probability_col.metric("Survival probability", f"{probability:.1%}")
+                importance = model_feature_importance(model)
+                if not importance.empty:
+                    st.subheader("Features used most by the selected model")
+                    st.caption(
+                        "Global feature importance for this fitted model; it does not explain "
+                        "the individual passenger's prediction or imply causation."
+                    )
+                    st.bar_chart(
+                        importance,
+                        x="Importance",
+                        y="Feature",
+                        horizontal=True,
+                        height=380,
+                    )
             except Exception as exc:
                 st.error(f"Could not predict survival: {exc}")
 
