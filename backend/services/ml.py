@@ -7,10 +7,15 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.metrics import (
+    accuracy_score,
     average_precision_score,
+    brier_score_loss,
+    calibration_curve,
     confusion_matrix,
     f1_score,
+    precision_score,
     precision_recall_curve,
+    recall_score,
     roc_auc_score,
     roc_curve,
 )
@@ -73,8 +78,22 @@ def _prepare_features(data: pd.DataFrame) -> pd.DataFrame:
         family_size = features["SibSp"].fillna(0) + features["Parch"].fillna(0) + 1
         features["FamilySize"] = family_size
         features["IsAlone"] = family_size.eq(1).astype(int)
+        features["FamilyGroup"] = pd.cut(
+            family_size,
+            bins=[0, 1, 4, np.inf],
+            labels=["Solo", "Small family", "Large family"],
+        ).astype(str)
     if {"Fare", "FamilySize"}.issubset(features.columns):
         features["FarePerPerson"] = features["Fare"] / features["FamilySize"].clip(lower=1)
+
+    if "Cabin" in data.columns:
+        cabins = data["Cabin"].fillna("").astype(str).str.strip()
+        first_cabin = cabins.str.split().str[0]
+        features["HasCabin"] = cabins.ne("").astype(int)
+        features["CabinDeck"] = first_cabin.str[0].str.upper().fillna("Unknown")
+    elif "CabinDeck" in features.columns:
+        features["CabinDeck"] = features["CabinDeck"].fillna("Unknown").astype(str)
+        features["HasCabin"] = features["CabinDeck"].ne("Unknown").astype(int)
     return features
 
 
@@ -91,9 +110,16 @@ def _candidate_models() -> dict[str, object]:
     return {
         "KNN": KNeighborsClassifier(n_neighbors=5),
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
+        "Logistic Regression (balanced)": LogisticRegression(
+            max_iter=1000, class_weight="balanced", random_state=42
+        ),
         "Naive Bayes": GaussianNB(),
         "Decision Tree": DecisionTreeClassifier(random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=1),
+        "Random Forest (balanced)": RandomForestClassifier(
+            n_estimators=250, class_weight="balanced_subsample",
+            min_samples_leaf=2, random_state=42, n_jobs=1,
+        ),
         "Extra Trees": ExtraTreesClassifier(
             n_estimators=300, min_samples_leaf=2, random_state=42, n_jobs=1
         ),
@@ -150,8 +176,8 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
 def cross_validated_diagnostics(
     data: pd.DataFrame,
     model_name: str,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
-    """Create ROC, precision-recall, and confusion-matrix diagnostics from out-of-fold predictions."""
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
+    """Create out-of-fold probabilities and diagnostics for an unbiased fold-level view."""
     candidates = _candidate_models()
     if model_name not in candidates:
         raise ValueError(f"Unknown model: {model_name}")
@@ -163,15 +189,11 @@ def cross_validated_diagnostics(
     probabilities = cross_val_predict(
         model, features, target, cv=cv, method="predict_proba", n_jobs=1
     )[:, 1]
-    predictions = (probabilities >= 0.5).astype(int)
 
-    matrix = confusion_matrix(target, predictions, labels=[0, 1])
-    confusion = pd.DataFrame(
-        matrix,
-        index=["Actual: did not survive", "Actual: survived"],
-        columns=["Predicted: did not survive", "Predicted: survived"],
-    )
-
+    out_of_fold = pd.DataFrame({
+        "Actual": target.to_numpy(),
+        "Survival probability": probabilities,
+    })
     false_positive_rate, true_positive_rate, _ = roc_curve(target, probabilities)
     roc_data = pd.DataFrame({
         "False positive rate": false_positive_rate,
@@ -185,13 +207,44 @@ def cross_validated_diagnostics(
         "No-skill baseline": float(target.mean()),
     }).sort_values("Recall")
 
+    observed, predicted = calibration_curve(
+        target, probabilities, n_bins=8, strategy="quantile"
+    )
+    calibration_data = pd.DataFrame({
+        "Mean predicted probability": predicted,
+        "Observed survival rate": observed,
+        "Ideal calibration": predicted,
+    })
+
     metrics = {
         "OOF ROC-AUC": float(roc_auc_score(target, probabilities)),
         "OOF PR-AUC": float(average_precision_score(target, probabilities)),
-        "OOF F1 at 0.50 threshold": float(f1_score(target, predictions)),
+        "OOF Brier score": float(brier_score_loss(target, probabilities)),
     }
-    return confusion, roc_data, pr_data, metrics
+    return out_of_fold, roc_data, pr_data, calibration_data, metrics
 
+
+def evaluate_oof_threshold(
+    out_of_fold: pd.DataFrame,
+    threshold: float,
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Report confusion counts and classification scores at a chosen probability threshold."""
+    target = out_of_fold["Actual"].astype(int).to_numpy()
+    probabilities = out_of_fold["Survival probability"].to_numpy()
+    predictions = (probabilities >= threshold).astype(int)
+    matrix = confusion_matrix(target, predictions, labels=[0, 1])
+    confusion = pd.DataFrame(
+        matrix,
+        index=["Actual: did not survive", "Actual: survived"],
+        columns=["Predicted: did not survive", "Predicted: survived"],
+    )
+    metrics = {
+        "F1": float(f1_score(target, predictions, zero_division=0)),
+        "Precision": float(precision_score(target, predictions, zero_division=0)),
+        "Recall": float(recall_score(target, predictions, zero_division=0)),
+        "Accuracy": float(accuracy_score(target, predictions)),
+    }
+    return confusion, metrics
 
 def model_feature_importance(model, top_n: int = 12) -> pd.DataFrame:
     """Return global feature importance for a fitted pipeline, when supported by its estimator."""
@@ -233,6 +286,9 @@ def tune_xgboost(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
         "xgbclassifier__learning_rate": [0.03, 0.05, 0.1],
         "xgbclassifier__subsample": [0.8, 0.9, 1.0],
         "xgbclassifier__colsample_bytree": [0.8, 0.9, 1.0],
+        "xgbclassifier__scale_pos_weight": [0.8, 1.0, 1.25, 1.5],
+        "xgbclassifier__min_child_weight": [1, 3, 5],
+        "xgbclassifier__reg_lambda": [0.5, 1.0, 2.0, 5.0],
     }
     scoring = {
         "Recall": "recall",
@@ -271,10 +327,14 @@ def fit_best_predictor(data: pd.DataFrame) -> tuple[str, object]:
     return selected_name, model
 
 
-def predict_survival(model, passenger: dict[str, object]) -> tuple[int, float]:
+def predict_survival(
+    model,
+    passenger: dict[str, object],
+    threshold: float = 0.5,
+) -> tuple[int, float]:
     row = _prepare_features(pd.DataFrame([passenger]))
     probability = float(model.predict_proba(row)[0, 1])
-    return int(probability >= 0.5), probability
+    return int(probability >= threshold), probability
 
 
 def compare_test_predictions_to_baseline(
