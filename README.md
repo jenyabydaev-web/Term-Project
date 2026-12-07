@@ -53,11 +53,25 @@ The default SQLite database is `data/comments.db`. `DATABASE_PATH` can point to 
 
 ## Docker run
 
-1. Copy `.env.example` to `.env` and add the Gemini API key.
-2. Run `docker compose up --build`.
-3. Open Streamlit at `http://localhost:8501` and FastAPI at `http://localhost:8000/docs`.
+First, copy `.env.example` to `.env` and set `GEMINI_API_KEY`.
 
-Docker Compose stores SQLite data in the `api_data` named volume. Stop the services with `Ctrl+C`.
+### Build from source
+
+```bash
+docker compose up --build
+```
+
+### Run prebuilt images from the GitHub Release
+
+1. Download [the Docker image archive](https://github.com/jenyabydaev-web/Term-Project/releases/download/docker-images-2026-12-07/term-project-docker-images.tar) into the repository root.
+2. Load the images: `docker load -i term-project-docker-images.tar`.
+3. Start the containers without rebuilding: `docker compose -f docker-compose.release.yml up --no-build`.
+
+The release Compose file uses the image tags included in the archive. The `.env` file is still required for `GEMINI_API_KEY` and is not included in the archive.
+
+Open Streamlit at `http://localhost:8501` and FastAPI at `http://localhost:8000/docs`.
+
+Docker Compose stores SQLite data in the `api_data` named volume. Stop the services with `docker compose -f docker-compose.release.yml down` when using the prebuilt images, or `docker compose down` when building from source.
 
 ## Automated checks
 
