@@ -153,9 +153,9 @@ The API key is also required in the Render service environment. Never commit API
 
 ## Data analysis and AI modules
 
-- Machine Learning: Titanic exploratory analysis and six classifiers compared with stratified 5-fold metrics (recall, F1, AUROC, PR-AUC); XGBoost tuning; US baby-name EDA from annual files in the book's repository.
+- Machine Learning: Titanic EDA, passenger family/fare feature engineering, eight classifiers compared with stratified 5-fold metrics, fold-variability columns, out-of-fold ROC/precision-recall curves and confusion matrix, model-level feature importance, and XGBoost tuning; US baby-name EDA from annual files in the book's repository.
 - CNN: pretrained ImageNet ResNet-18 inference on an uploaded image, with top predictions and confidence.
-- YOLO: pretrained YOLOv8 Nano inference, annotated output image, class, confidence, and bounding box.
+- YOLO: pretrained YOLOv8 Nano inference with an adjustable confidence threshold, annotated output image, class, confidence, bounding box, and downloadable CSV results.
 - RAG: upload text-based PDF or UTF-8 TXT files, split into overlapping chunks, create Gemini embeddings through LangChain's embedding interface, retrieve with LangChain `InMemoryVectorStore`, and answer from those passages with source references. The vector index is held in the Streamlit session; scanned PDFs need OCR.
 - Titanic files: `train.csv` is the training set. `genderclassmodel.csv` is a baseline prediction file for `test.csv`, not hidden ground truth. Any comparison to it should be described as prediction agreement, not as test accuracy.
 
