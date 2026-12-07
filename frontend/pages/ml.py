@@ -197,31 +197,15 @@ def render() -> None:
             chart_data = results[["Model", "F1", "AUROC", "PR-AUC"]].melt(
                 id_vars="Model", var_name="Metric", value_name="Score"
             )
-            score_chart = (
-                alt.Chart(chart_data)
-                .mark_bar(cornerRadiusEnd=5, size=15)
-                .encode(
-                    x=alt.X("Score:Q", title="Mean score", scale=alt.Scale(domain=[0, 1]),
-                            axis=alt.Axis(format=".0%")),
-                    y=alt.Y("Model:N", title=None, sort=results["Model"].tolist()),
-                    yOffset=alt.YOffset("Metric:N"),
-                    color=alt.Color(
-                        "Metric:N",
-                        title="Metric",
-                        scale=alt.Scale(
-                            domain=["F1", "AUROC", "PR-AUC"],
-                            range=["#55D6BE", "#79A8FF", "#C792EA"],
-                        ),
-                    ),
-                    tooltip=[
-                        alt.Tooltip("Model:N"),
-                        alt.Tooltip("Metric:N"),
-                        alt.Tooltip("Score:Q", format=".3f"),
-                    ],
-                )
-                .properties(height=390)
+            st.bar_chart(
+                chart_data,
+                x="Model",
+                y="Score",
+                color="Metric",
+                horizontal=True,
+                stack=False,
+                height=420,
             )
-            st.altair_chart(score_chart, width="stretch")
 
             selected_model = st.selectbox(
                 "Model for detailed diagnostics",
@@ -246,18 +230,20 @@ def render() -> None:
                     st.error(f"Could not build model diagnostics: {exc}")
                 else:
                     st.subheader(f"Diagnostics · {selected_model}")
-                    score_cols = st.columns(4)
+                    score_cols = st.columns(6)
                     score_cols[0].metric("OOF ROC-AUC", f"{diagnostics['OOF ROC-AUC']:.3f}")
                     score_cols[1].metric("OOF PR-AUC", f"{diagnostics['OOF PR-AUC']:.3f}")
-                    score_cols[2].metric("OOF Brier score", f"{diagnostics['OOF Brier score']:.3f}")
-                    score_cols[3].metric(f"OOF F1 at {threshold:.2f}", f"{threshold_metrics['F1']:.3f}")
+                    score_cols[2].metric("OOF Brier · lower is better", f"{diagnostics['OOF Brier score']:.3f}")
+                    score_cols[3].metric(f"F1 at {threshold:.2f}", f"{threshold_metrics['F1']:.3f}")
+                    score_cols[4].metric("Precision", f"{threshold_metrics['Precision']:.3f}")
+                    score_cols[5].metric("Recall", f"{threshold_metrics['Recall']:.3f}")
 
                     confusion_long = (
                         confusion.rename_axis("Actual")
                         .reset_index()
                         .melt(id_vars="Actual", var_name="Predicted", value_name="Count")
                     )
-                    matrix = alt.Chart(confusion_long).mark_rect(cornerRadius=5).encode(
+                    matrix = alt.Chart(confusion_long).mark_rect().encode(
                         x=alt.X("Predicted:N", title=None, axis=alt.Axis(labelAngle=0)),
                         y=alt.Y("Actual:N", title=None),
                         color=alt.Color("Count:Q", title="Passengers", scale=alt.Scale(scheme="blues")),
@@ -313,6 +299,7 @@ def render() -> None:
                     tuned_result, best_params = tune_xgboost(data)
                     st.session_state["titanic_tuned_result"] = tuned_result
                     st.session_state["titanic_tuned_params"] = best_params
+                    st.session_state.pop("titanic_tuning_error", None)
                 except Exception as exc:
                     st.session_state["titanic_tuning_error"] = str(exc)
         if st.session_state.get("titanic_tuning_error"):
