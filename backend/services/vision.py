@@ -38,9 +38,16 @@ def load_yolov8n():
     return YOLO("yolov8n.pt")
 
 
-def detect_yolov8n(image: Image.Image) -> tuple[Image.Image, pd.DataFrame]:
+def detect_yolov8n(
+    image: Image.Image,
+    confidence_threshold: float = 0.25,
+) -> tuple[Image.Image, pd.DataFrame]:
     model = load_yolov8n()
-    result = model.predict(source=image.convert("RGB"), verbose=False)[0]
+    result = model.predict(
+        source=image.convert("RGB"),
+        conf=confidence_threshold,
+        verbose=False,
+    )[0]
     annotated_bgr = result.plot()
     annotated_rgb = Image.fromarray(annotated_bgr[..., ::-1])
 
