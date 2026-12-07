@@ -1,0 +1,27 @@
+services:
+  api:
+    image: semester-ai-app-api:latest
+    pull_policy: never
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/comments.db
+    volumes:
+      - api_data:/data
+    ports:
+      - "8000:8000"
+
+  streamlit:
+    image: semester-ai-app-streamlit:latest
+    pull_policy: never
+    command: ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    env_file: .env
+    environment:
+      FASTAPI_BASE_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
+
+volumes:
+  api_data:
