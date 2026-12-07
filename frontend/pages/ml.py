@@ -1,3 +1,4 @@
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -5,6 +6,7 @@ from backend.services.ml import (
     compare_models,
     compare_test_predictions_to_baseline,
     cross_validated_diagnostics,
+    evaluate_oof_threshold,
     fit_best_predictor,
     load_genderclass_baseline,
     load_titanic,
@@ -36,6 +38,16 @@ def _best_predictor():
     return fit_best_predictor(_load_data())
 
 
+@st.cache_data(show_spinner=False)
+def _cached_model_comparison(data: pd.DataFrame) -> pd.DataFrame:
+    return compare_models(data)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_diagnostics(data: pd.DataFrame, model_name: str):
+    return cross_validated_diagnostics(data, model_name)
+
+
 def render() -> None:
     st.title("Machine Learning · Titanic")
     st.caption("Exploratory analysis and stratified 5-fold comparison of classification models.")
@@ -51,10 +63,19 @@ def render() -> None:
         ["Titanic overview", "Baby names EDA", "Model comparison", "Survival prediction"]
     )
     with overview:
-        left, right = st.columns(2)
-        left.metric("Rows", f"{len(data):,}")
-        right.metric("Columns", len(data.columns))
-        st.dataframe(summarize(data), width="stretch", hide_index=True)
+        survival_share = float(data["Survived"].mean())
+        cabin_missing = float(data["Cabin"].isna().mean()) if "Cabin" in data else 0.0
+        median_age = float(data["Age"].median()) if "Age" in data else 0.0
+        with st.container(border=True):
+            st.markdown("### Titanic training snapshot")
+            snapshot_cols = st.columns(4)
+            snapshot_cols[0].metric("Passengers", f"{len(data):,}")
+            snapshot_cols[1].metric("Survived", f"{survival_share:.1%}")
+            snapshot_cols[2].metric("Median age", f"{median_age:.0f}")
+            snapshot_cols[3].metric("No cabin recorded", f"{cabin_missing:.1%}")
+        with st.expander("Inspect dataset columns and sample rows"):
+            st.dataframe(summarize(data), width="stretch", hide_index=True)
+            st.dataframe(data.head(10), width="stretch", hide_index=True)
         eda_left, eda_right = st.columns(2)
         survival_by_class = (
             data.groupby(["Pclass", "Sex"], as_index=False)["Survived"]
@@ -92,9 +113,6 @@ def render() -> None:
             color="Sex",
             stack=False,
         )
-        st.subheader("Sample rows")
-        st.dataframe(data.head(10), width="stretch", hide_index=True)
-
         try:
             baseline = load_genderclass_baseline()
             survived_share = baseline["Survived"].mean() * 100
@@ -141,89 +159,168 @@ def render() -> None:
             st.caption("The selected annual data file is read from the public book repository.")
 
     with missing:
-        st.write("Metrics are averaged across five stratified folds. Preprocessing is fitted separately inside each fold.")
+        st.write(
+            "Compare models with stratified 5-fold validation. Every passenger's diagnostic "
+            "prediction is made by a model that did not train on that passenger."
+        )
         if st.button("Run 5-fold model comparison", type="primary"):
-            with st.spinner("Training and comparing models..."):
+            with st.spinner("Training ten candidates across five stratified folds..."):
                 try:
-                    results = compare_models(data)
-                    st.dataframe(results, width="stretch", hide_index=True)
-                    if not results.empty:
-                        best = results.iloc[0]
-                        st.success(
-                            f"Best candidate by mean 5-fold F1: {best['Model']} "
-                            f"(F1 = {best['F1']:.3f})"
-                        )
-                        chart_data = results[["Model", "F1", "AUROC", "PR-AUC"]].melt(
-                            id_vars="Model",
-                            var_name="Metric",
-                            value_name="Score",
-                        )
-                        st.subheader("Mean cross-validation scores")
-                        st.bar_chart(
-                            chart_data,
-                            x="Model",
-                            y="Score",
-                            color="Metric",
-                            horizontal=True,
-                            stack=False,
-                            height=420,
-                        )
-                        st.caption(
-                            "The table includes fold-to-fold standard deviations for F1, "
-                            "AUROC, and PR-AUC."
+                    st.session_state["titanic_model_results"] = _cached_model_comparison(data)
+                    st.session_state.pop("titanic_model_comparison_error", None)
+                except Exception as exc:
+                    st.session_state["titanic_model_comparison_error"] = str(exc)
+
+        comparison_error = st.session_state.get("titanic_model_comparison_error")
+        if comparison_error:
+            st.error(f"Model comparison failed: {comparison_error}")
+
+        results = st.session_state.get("titanic_model_results")
+        if results is not None and not results.empty:
+            best = results.iloc[0]
+            with st.container(border=True):
+                st.markdown("### Cross-validation leaders")
+                leader_cols = st.columns(4)
+                leader_cols[0].metric("Best by mean F1", str(best["Model"]))
+                leader_cols[1].metric("Mean F1", f"{best['F1']:.3f}")
+                leader_cols[2].metric("Mean ROC-AUC", f"{best['AUROC']:.3f}")
+                leader_cols[3].metric("F1 fold variability", f"±{best['F1 SD']:.3f}")
+
+            with st.expander("View full model score table"):
+                st.dataframe(results, width="stretch", hide_index=True)
+
+            st.subheader("Compare model scores")
+            st.caption(
+                "Higher is better for F1, ROC-AUC, and PR-AUC. Fold variability is "
+                "reported separately in the table."
+            )
+            chart_data = results[["Model", "F1", "AUROC", "PR-AUC"]].melt(
+                id_vars="Model", var_name="Metric", value_name="Score"
+            )
+            st.bar_chart(
+                chart_data,
+                x="Model",
+                y="Score",
+                color="Metric",
+                horizontal=True,
+                stack=False,
+                height=420,
+            )
+
+            selected_model = st.selectbox(
+                "Model for detailed diagnostics",
+                options=results["Model"].tolist(),
+                index=0,
+            )
+            threshold = st.slider(
+                "Decision threshold for the confusion matrix",
+                min_value=0.10,
+                max_value=0.90,
+                value=0.50,
+                step=0.05,
+                help="Lower thresholds predict more survivors; higher thresholds are more conservative.",
+            )
+            with st.spinner(f"Building out-of-fold diagnostics for {selected_model}..."):
+                try:
+                    out_of_fold, roc_data, pr_data, calibration_data, diagnostics = (
+                        _cached_diagnostics(data, selected_model)
+                    )
+                    confusion, threshold_metrics = evaluate_oof_threshold(out_of_fold, threshold)
+                except Exception as exc:
+                    st.error(f"Could not build model diagnostics: {exc}")
+                else:
+                    st.subheader(f"Diagnostics · {selected_model}")
+                    score_cols = st.columns(6)
+                    score_cols[0].metric("OOF ROC-AUC", f"{diagnostics['OOF ROC-AUC']:.3f}")
+                    score_cols[1].metric("OOF PR-AUC", f"{diagnostics['OOF PR-AUC']:.3f}")
+                    score_cols[2].metric("OOF Brier · lower is better", f"{diagnostics['OOF Brier score']:.3f}")
+                    score_cols[3].metric(f"F1 at {threshold:.2f}", f"{threshold_metrics['F1']:.3f}")
+                    score_cols[4].metric("Precision", f"{threshold_metrics['Precision']:.3f}")
+                    score_cols[5].metric("Recall", f"{threshold_metrics['Recall']:.3f}")
+
+                    confusion_long = (
+                        confusion.rename_axis("Actual")
+                        .reset_index()
+                        .melt(id_vars="Actual", var_name="Predicted", value_name="Count")
+                    )
+                    matrix = alt.Chart(confusion_long).mark_rect().encode(
+                        x=alt.X("Predicted:N", title=None, axis=alt.Axis(labelAngle=0)),
+                        y=alt.Y("Actual:N", title=None),
+                        color=alt.Color("Count:Q", title="Passengers", scale=alt.Scale(scheme="blues")),
+                        tooltip=["Actual:N", "Predicted:N", "Count:Q"],
+                    )
+                    matrix_labels = alt.Chart(confusion_long).mark_text(
+                        fontSize=18, fontWeight="bold", color="#F3F6FC"
+                    ).encode(
+                        x=alt.X("Predicted:N"),
+                        y=alt.Y("Actual:N"),
+                        text=alt.Text("Count:Q"),
+                    )
+                    st.subheader("Confusion matrix")
+                    st.altair_chart((matrix + matrix_labels).properties(height=210), width="stretch")
+
+                    roc_col, pr_col = st.columns(2)
+                    roc_col.subheader("ROC curve")
+                    roc_col.line_chart(
+                        roc_data,
+                        x="False positive rate",
+                        y=["True positive rate", "Random baseline"],
+                        height=300,
+                    )
+                    pr_col.subheader("Precision-recall curve")
+                    pr_col.line_chart(
+                        pr_data,
+                        x="Recall",
+                        y=["Precision", "No-skill baseline"],
+                        height=300,
+                    )
+                    st.subheader("Probability calibration")
+                    st.caption(
+                        "A calibrated model's observed survival rate follows the diagonal reference line."
+                    )
+                    st.line_chart(
+                        calibration_data,
+                        x="Mean predicted probability",
+                        y=["Observed survival rate", "Ideal calibration"],
+                        height=300,
+                    )
+                    with st.expander("How to interpret the threshold and Brier score"):
+                        st.write(
+                            "The threshold changes the predicted class, not the estimated probability. "
+                            "Brier score measures probability error; lower values are better. "
+                            "These are out-of-fold estimates on the training dataset, not test-set accuracy."
                         )
 
-                        confusion, roc_data, pr_data, diagnostics = cross_validated_diagnostics(
-                            data, str(best["Model"])
-                        )
-                        st.subheader("Best model: out-of-fold diagnostics")
-                        st.caption(
-                            "Each passenger's diagnostic prediction comes from a fold that "
-                            "excluded that passenger. The confusion matrix uses a 0.50 threshold."
-                        )
-                        metric_cols = st.columns(3)
-                        metric_cols[0].metric("OOF ROC-AUC", f"{diagnostics['OOF ROC-AUC']:.3f}")
-                        metric_cols[1].metric("OOF PR-AUC", f"{diagnostics['OOF PR-AUC']:.3f}")
-                        metric_cols[2].metric(
-                            "OOF F1 at 0.50",
-                            f"{diagnostics['OOF F1 at 0.50 threshold']:.3f}",
-                        )
-                        st.subheader("Confusion matrix")
-                        st.dataframe(confusion, width="stretch")
-                        roc_col, pr_col = st.columns(2)
-                        roc_col.subheader("ROC curve")
-                        roc_col.line_chart(
-                            roc_data,
-                            x="False positive rate",
-                            y=["True positive rate", "Random baseline"],
-                            height=320,
-                        )
-                        pr_col.subheader("Precision-recall curve")
-                        pr_col.line_chart(
-                            pr_data,
-                            x="Recall",
-                            y=["Precision", "No-skill baseline"],
-                            height=320,
-                        )
-                except Exception as exc:
-                    st.error(f"Model comparison failed: {exc}")
+        st.subheader("Tune XGBoost")
+        st.caption("Searches a compact set of tree, regularization, and class-imbalance settings.")
         if st.button("Tune XGBoost with 5-fold search"):
             with st.spinner("Searching 12 XGBoost configurations across five folds..."):
                 try:
                     tuned_result, best_params = tune_xgboost(data)
-                    st.subheader("Tuned XGBoost result")
-                    st.dataframe(tuned_result, width="stretch", hide_index=True)
-                    st.json(best_params)
+                    st.session_state["titanic_tuned_result"] = tuned_result
+                    st.session_state["titanic_tuned_params"] = best_params
+                    st.session_state.pop("titanic_tuning_error", None)
                 except Exception as exc:
-                    st.error(f"XGBoost tuning failed: {exc}")
+                    st.session_state["titanic_tuning_error"] = str(exc)
+        if st.session_state.get("titanic_tuning_error"):
+            st.error(f"XGBoost tuning failed: {st.session_state['titanic_tuning_error']}")
+        if st.session_state.get("titanic_tuned_result") is not None:
+            with st.container(border=True):
+                st.markdown("#### Tuned XGBoost result")
+                st.dataframe(
+                    st.session_state["titanic_tuned_result"],
+                    width="stretch",
+                    hide_index=True,
+                )
+                st.json(st.session_state["titanic_tuned_params"])
 
         st.subheader("Compare selected model with the provided test baseline")
         st.caption(
-            "The provided genderclassmodel.csv file contains baseline predictions, not hidden true labels. "
-            "This section reports prediction agreement, not test accuracy."
+            "genderclassmodel.csv contains baseline predictions, not hidden true labels. "
+            "This reports prediction agreement, not test accuracy."
         )
         if st.button("Compare predictions on test.csv"):
-            with st.spinner("Fitting the best 5-fold model and comparing 418 test predictions..."):
+            with st.spinner("Fitting the selected model and comparing 418 test predictions..."):
                 try:
                     summary, comparison = compare_test_predictions_to_baseline(data)
                     model_name = summary.pop("Selected model")
@@ -232,10 +329,14 @@ def render() -> None:
                     cols[0].metric("Model", model_name)
                     cols[1].metric("Rows compared", summary["Rows compared"])
                     cols[2].metric("Agreement with baseline", f"{summary['Agreement with baseline']:.1%}")
-                    cols[3].metric("Model / baseline survival share", f"{summary['Selected model survival share']:.1%} / {summary['Baseline survival share']:.1%}")
+                    cols[3].metric(
+                        "Model / baseline survival share",
+                        f"{summary['Selected model survival share']:.1%} / "
+                        f"{summary['Baseline survival share']:.1%}",
+                    )
                     st.dataframe(comparison.head(20), width="stretch", hide_index=True)
                 except Exception as exc:
-                    st.error(f"Could not compare the test predictions: {exc}")
+                    st.error(f"Could not compare test predictions: {exc}")
 
     with prediction_tab:
         st.subheader("Titanic passenger survival prediction")
@@ -250,6 +351,18 @@ def render() -> None:
             fare = right.number_input("Fare", min_value=0.0, max_value=600.0, value=15.0, step=1.0)
             embarked = right.radio("Embarked", ["S", "C", "Q"], horizontal=True)
             title = right.selectbox("Title", ["Mr", "Mrs", "Miss", "Master", "Rare"])
+            cabin_deck = right.selectbox(
+                "Cabin deck (if known)",
+                ["Unknown", "A", "B", "C", "D", "E", "F", "G", "T"],
+            )
+            decision_threshold = left.slider(
+                "Decision threshold",
+                min_value=0.10,
+                max_value=0.90,
+                value=0.50,
+                step=0.05,
+                help="The model still reports its probability; this threshold controls the displayed class.",
+            )
             predict = st.form_submit_button("Predict survival", type="primary")
 
         if predict:
@@ -262,15 +375,23 @@ def render() -> None:
                 "Fare": fare,
                 "Embarked": embarked,
                 "Title": title,
+                "CabinDeck": cabin_deck,
             }
             try:
                 with st.spinner("Loading the selected model and calculating the prediction..."):
                     selected_name, model = _best_predictor()
-                    survived, probability = predict_survival(model, passenger)
+                    survived, probability = predict_survival(
+                        model, passenger, threshold=decision_threshold
+                    )
                 st.success(f"Prediction complete with {selected_name}.")
-                result_col, probability_col = st.columns(2)
+                result_col, probability_col, threshold_col = st.columns(3)
                 result_col.metric("Prediction", "Survived" if survived else "Did not survive")
                 probability_col.metric("Survival probability", f"{probability:.1%}")
+                threshold_col.metric("Decision threshold", f"{decision_threshold:.0%}")
+                st.progress(
+                    probability,
+                    text=f"Estimated survival probability: {probability:.1%}",
+                )
                 importance = model_feature_importance(model)
                 if not importance.empty:
                     st.subheader("Features used most by the selected model")

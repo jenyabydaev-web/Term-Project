@@ -1,0 +1,14 @@
+[theme]
+base = "dark"
+primaryColor = "#55D6BE"
+backgroundColor = "#0D1421"
+secondaryBackgroundColor = "#172337"
+textColor = "#EAF1FA"
+font = "sans serif"
+headingFont = "sans serif"
+codeFont = "monospace"
+baseFontSize = 16
+baseFontWeight = 400
+metricValueFontWeight = 650
+showSidebarBorder = true
+chartCategoricalColors = ["#55D6BE", "#79A8FF", "#C792EA", "#F4B86A", "#F7768E", "#A6E3A1", "#F9E57F", "#89DCEB"]

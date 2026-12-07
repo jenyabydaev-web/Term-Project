@@ -153,7 +153,7 @@ The API key is also required in the Render service environment. Never commit API
 
 ## Data analysis and AI modules
 
-- Machine Learning: Titanic EDA, passenger family/fare feature engineering, eight classifiers compared with stratified 5-fold metrics, fold-variability columns, out-of-fold ROC/precision-recall curves and confusion matrix, model-level feature importance, and XGBoost tuning; US baby-name EDA from annual files in the book's repository.
+- Machine Learning: Titanic EDA, passenger family/cabin/fare feature engineering, ten classifiers (including class-balanced alternatives) compared with stratified 5-fold metrics, out-of-fold ROC/precision-recall and calibration curves, an interactive threshold-based confusion matrix, model-level feature importance, and XGBoost tuning; US baby-name EDA from annual files in the book's repository.
 - CNN: pretrained ImageNet ResNet-18 inference on an uploaded image, with top predictions and confidence.
 - YOLO: pretrained YOLOv8 Nano inference with an adjustable confidence threshold, annotated output image, class, confidence, bounding box, and downloadable CSV results.
 - RAG: upload text-based PDF or UTF-8 TXT files, split into overlapping chunks, create Gemini embeddings through LangChain's embedding interface, retrieve with LangChain `InMemoryVectorStore`, and answer from those passages with source references. The vector index is held in the Streamlit session; scanned PDFs need OCR.
