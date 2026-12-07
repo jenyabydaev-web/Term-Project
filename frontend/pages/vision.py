@@ -73,15 +73,32 @@ def render_yolo() -> None:
     st.title("YOLO object detection · YOLOv8 Nano")
     st.caption("Upload an image to detect objects from the pretrained COCO classes.")
     image = _upload_image("yolo_image")
+    confidence_threshold = st.slider(
+        "Minimum detection confidence",
+        min_value=0.05,
+        max_value=0.95,
+        value=0.25,
+        step=0.05,
+        help="Higher values hide low-confidence detections; lower values show more candidate objects.",
+    )
     if image is not None and st.button("Detect objects", type="primary"):
         with st.spinner("Loading YOLOv8 Nano and detecting objects..."):
             try:
-                annotated, detections = detect_yolov8n(image)
+                annotated, detections = detect_yolov8n(
+                    image,
+                    confidence_threshold=confidence_threshold,
+                )
                 st.image(annotated, caption="YOLOv8 detections", width="stretch")
                 if detections.empty:
                     st.info("No objects were detected above the model's confidence threshold.")
                 else:
                     st.dataframe(detections, width="stretch", hide_index=True)
+                    st.download_button(
+                        "Download detection results as CSV",
+                        data=detections.to_csv(index=False).encode("utf-8-sig"),
+                        file_name="yolov8-detections.csv",
+                        mime="text/csv",
+                    )
             except Exception as exc:
                 st.error(f"YOLOv8 inference failed: {exc}")
                 st.caption("The first run downloads the pretrained yolov8n.pt weights and can take longer.")
