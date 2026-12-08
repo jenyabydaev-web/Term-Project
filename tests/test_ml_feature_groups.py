@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from backend.services.ml import _prepare_features
 
