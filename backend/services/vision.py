@@ -40,12 +40,17 @@ def load_yolov8n():
 
 def detect_yolov8n(
     image: Image.Image,
-    confidence_threshold: float = 0.25,
+    confidence_threshold: float = 0.30,
+    iou_threshold: float = 0.55,
+    class_agnostic_nms: bool = True,
 ) -> tuple[Image.Image, pd.DataFrame]:
+    """Run YOLO with adjustable confidence filtering and overlap suppression."""
     model = load_yolov8n()
     result = model.predict(
         source=image.convert("RGB"),
         conf=confidence_threshold,
+        iou=iou_threshold,
+        agnostic_nms=class_agnostic_nms,
         verbose=False,
     )[0]
     annotated_bgr = result.plot()
