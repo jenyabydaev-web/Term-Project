@@ -63,9 +63,25 @@ def load_titanic_test() -> pd.DataFrame:
     return pd.read_csv(TEST_URL)
 
 
-def _prepare_features(data: pd.DataFrame) -> pd.DataFrame:
+ENGINEERED_FEATURE_GROUPS = {
+    "family": ("FamilySize", "IsAlone", "FamilyGroup"),
+    "cabin": ("HasCabin", "CabinDeck"),
+    "fare": ("FarePerPerson",),
+}
+
+
+def _prepare_features(
+    data: pd.DataFrame,
+    feature_groups: set[str] | None = None,
+) -> pd.DataFrame:
+    """Create row-level Titanic features; groups=None includes all engineered groups."""
+    selected_groups = set(ENGINEERED_FEATURE_GROUPS) if feature_groups is None else set(feature_groups)
+    unknown_groups = selected_groups - set(ENGINEERED_FEATURE_GROUPS)
+    if unknown_groups:
+        raise ValueError(f"Unknown engineered feature groups: {sorted(unknown_groups)}")
+
     features = data.drop(
-        columns=["Survived", "PassengerId", "Name", "Ticket", "Cabin"],
+        columns=["Survived", "PassengerId", "Name", "Ticket", "Cabin", "CabinDeck"],
         errors="ignore",
     ).copy()
     if "Name" in data.columns:
@@ -74,26 +90,30 @@ def _prepare_features(data: pd.DataFrame) -> pd.DataFrame:
     elif "Title" in features.columns:
         features["Title"] = features["Title"].map(TITLE_MAP).fillna(features["Title"])
 
+    family_size = None
     if {"SibSp", "Parch"}.issubset(features.columns):
         family_size = features["SibSp"].fillna(0) + features["Parch"].fillna(0) + 1
-        features["FamilySize"] = family_size
-        features["IsAlone"] = family_size.eq(1).astype(int)
-        features["FamilyGroup"] = pd.cut(
-            family_size,
-            bins=[0, 1, 4, np.inf],
-            labels=["Solo", "Small family", "Large family"],
-        ).astype(str)
-    if {"Fare", "FamilySize"}.issubset(features.columns):
-        features["FarePerPerson"] = features["Fare"] / features["FamilySize"].clip(lower=1)
+        if "family" in selected_groups:
+            features["FamilySize"] = family_size
+            features["IsAlone"] = family_size.eq(1).astype(int)
+            features["FamilyGroup"] = pd.cut(
+                family_size,
+                bins=[0, 1, 4, np.inf],
+                labels=["Solo", "Small family", "Large family"],
+            ).astype(str)
+        if "fare" in selected_groups and "Fare" in features.columns:
+            features["FarePerPerson"] = features["Fare"] / family_size.clip(lower=1)
 
-    if "Cabin" in data.columns:
-        cabins = data["Cabin"].fillna("").astype(str).str.strip()
-        first_cabin = cabins.str.split().str[0]
-        features["HasCabin"] = cabins.ne("").astype(int)
-        features["CabinDeck"] = first_cabin.str[0].str.upper().fillna("Unknown")
-    elif "CabinDeck" in features.columns:
-        features["CabinDeck"] = features["CabinDeck"].fillna("Unknown").astype(str)
-        features["HasCabin"] = features["CabinDeck"].ne("Unknown").astype(int)
+    if "cabin" in selected_groups:
+        if "Cabin" in data.columns:
+            cabins = data["Cabin"].fillna("").astype(str).str.strip()
+            first_cabin = cabins.str.split().str[0]
+            features["HasCabin"] = cabins.ne("").astype(int)
+            features["CabinDeck"] = first_cabin.str[0].str.upper().fillna("Unknown")
+        elif "CabinDeck" in data.columns:
+            cabin_deck = data["CabinDeck"].fillna("Unknown").astype(str)
+            features["CabinDeck"] = cabin_deck
+            features["HasCabin"] = cabin_deck.ne("Unknown").astype(int)
     return features
 
 
@@ -172,6 +192,103 @@ def compare_models(data: pd.DataFrame) -> pd.DataFrame:
         rows.append(row)
     return pd.DataFrame(rows).round(4).sort_values("F1", ascending=False).reset_index(drop=True)
 
+
+
+def compare_feature_ablation(data: pd.DataFrame, model_name: str) -> pd.DataFrame:
+    """Compare engineered feature groups with one fixed classifier and identical folds."""
+    candidates = _candidate_models()
+    if model_name not in candidates:
+        raise ValueError(f"Unknown model: {model_name}")
+
+    target = data["Survived"].astype(int)
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    scoring = {"F1": "f1", "ROC-AUC": "roc_auc", "PR-AUC": "average_precision"}
+    variants = [
+        ("Base features", set()),
+        ("Base + family", {"family"}),
+        ("Base + cabin", {"cabin"}),
+        ("Base + fare/person", {"fare"}),
+        ("All engineered groups", set(ENGINEERED_FEATURE_GROUPS)),
+    ]
+    rows = []
+    for label, groups in variants:
+        features = _prepare_features(data, feature_groups=groups)
+        pipeline = make_pipeline(_preprocessor(features), candidates[model_name])
+        fold_scores = cross_validate(
+            pipeline,
+            features,
+            target,
+            cv=cv,
+            scoring=scoring,
+            n_jobs=1,
+            error_score="raise",
+        )
+        rows.append({
+            "Feature set": label,
+            "Fixed model": model_name,
+            "Mean F1": float(fold_scores["test_F1"].mean()),
+            "F1 SD": float(fold_scores["test_F1"].std(ddof=1)),
+            "Mean ROC-AUC": float(fold_scores["test_ROC-AUC"].mean()),
+            "Mean PR-AUC": float(fold_scores["test_PR-AUC"].mean()),
+        })
+
+    result = pd.DataFrame(rows)
+    baseline_f1 = float(result.loc[result["Feature set"].eq("Base features"), "Mean F1"].iloc[0])
+    result["F1 change vs base"] = result["Mean F1"] - baseline_f1
+    return result.round(4)
+
+
+def nested_model_selection_cv(data: pd.DataFrame) -> pd.DataFrame:
+    """Estimate model-selection performance with an untouched outer fold."""
+    target = data["Survived"].astype(int)
+    features = _prepare_features(data)
+    candidates = _candidate_models()
+    outer_cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=2026)
+    rows = []
+
+    for fold_number, (train_index, test_index) in enumerate(outer_cv.split(features, target), start=1):
+        train_features = features.iloc[train_index].copy()
+        test_features = features.iloc[test_index].copy()
+        train_target = target.iloc[train_index]
+        test_target = target.iloc[test_index]
+        inner_cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=2026 + fold_number)
+
+        inner_f1 = {}
+        for name, estimator in candidates.items():
+            candidate = make_pipeline(_preprocessor(train_features), estimator)
+            scores = cross_validate(
+                candidate,
+                train_features,
+                train_target,
+                cv=inner_cv,
+                scoring="f1",
+                n_jobs=1,
+                error_score="raise",
+            )["test_score"]
+            inner_f1[name] = float(np.mean(scores))
+
+        selected_name = max(inner_f1, key=inner_f1.get)
+        selected_model = make_pipeline(
+            _preprocessor(train_features),
+            candidates[selected_name],
+        )
+        selected_model.fit(train_features, train_target)
+        predictions = selected_model.predict(test_features)
+        probabilities = selected_model.predict_proba(test_features)[:, 1]
+
+        rows.append({
+            "Outer fold": fold_number,
+            "Selected model": selected_name,
+            "Inner CV F1": inner_f1[selected_name],
+            "Outer F1": f1_score(test_target, predictions, zero_division=0),
+            "Outer precision": precision_score(test_target, predictions, zero_division=0),
+            "Outer recall": recall_score(test_target, predictions, zero_division=0),
+            "Outer ROC-AUC": roc_auc_score(test_target, probabilities),
+            "Outer PR-AUC": average_precision_score(test_target, probabilities),
+            "Outer Brier score": brier_score_loss(test_target, probabilities),
+        })
+
+    return pd.DataFrame(rows).round(4)
 
 def cross_validated_diagnostics(
     data: pd.DataFrame,
