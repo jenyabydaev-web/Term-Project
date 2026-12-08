@@ -1,5 +1,7 @@
 # AI & Data Lab — semester project
 
+- [Korean defense script](DEFENSE_SCRIPT_KO.md)
+
 Integrated Streamlit and FastAPI application for Titanic analysis, US baby-name EDA, image classification, object detection, Gemini comment replies, and document Q&A.
 
 ## Project structure
@@ -30,6 +32,8 @@ frontend/pages/
   home.py                      Project overview
 tests/
   test_webhook_api.py          Webhook, duplicate, settings, failure, and tool checks
+  test_ml_feature_groups.py    Engineered-feature group checks
+  test_yolo_filter_params.py   YOLO confidence and NMS option checks
 ```
 
 ## Technologies
@@ -82,7 +86,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The backend tests use a temporary SQLite file and mocked Gemini responses, so they do not need a real API key or make paid model calls. The development requirements install only the backend and test dependencies.
+The backend tests use a temporary SQLite file and mocked Gemini responses, so they do not need a real API key or make paid model calls. The development requirements install only the backend and test dependencies. GitHub Actions runs the same checks for pushes and pull requests.
 
 ## Comment webhook and API
 
@@ -153,9 +157,9 @@ The API key is also required in the Render service environment. Never commit API
 
 ## Data analysis and AI modules
 
-- Machine Learning: Titanic EDA, passenger family/cabin/fare feature engineering, ten classifiers (including class-balanced alternatives) compared with stratified 5-fold metrics, out-of-fold ROC/precision-recall and calibration curves, an interactive threshold-based confusion matrix, model-level feature importance, and XGBoost tuning; US baby-name EDA from annual files in the book's repository.
+- Machine Learning: Titanic EDA, ten classifiers compared with stratified 5-fold metrics, out-of-fold diagnostics, an interactive confusion matrix, feature-importance display, and XGBoost tuning. The model-selection view also includes a 5-outer/3-inner nested cross-validation estimate and a fixed-model feature ablation for family, cabin, and fare-per-person groups. Nested validation estimates selection among the ten standard candidates; the separate XGBoost hyperparameter search is not nested. US baby-name EDA comes from annual files in the book's repository.
 - CNN: pretrained ImageNet ResNet-18 inference on an uploaded image, with top predictions and confidence.
-- YOLO: pretrained YOLOv8 Nano inference with an adjustable confidence threshold, annotated output image, class, confidence, bounding box, and downloadable CSV results.
+- YOLO: pretrained YOLOv8 Nano inference with adjustable confidence and IoU thresholds, optional class-agnostic non-maximum suppression for overlapping labels, an annotated image, class/confidence/bounding-box table, and downloadable CSV results.
 - RAG: upload text-based PDF or UTF-8 TXT files, split into overlapping chunks, create Gemini embeddings through LangChain's embedding interface, retrieve with LangChain `InMemoryVectorStore`, and answer from those passages with source references. The vector index is held in the Streamlit session; scanned PDFs need OCR.
 - Titanic files: `train.csv` is the training set. `genderclassmodel.csv` is a baseline prediction file for `test.csv`, not hidden ground truth. Any comparison to it should be described as prediction agreement, not as test accuracy.
 
