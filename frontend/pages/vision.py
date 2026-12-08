@@ -73,13 +73,30 @@ def render_yolo() -> None:
     st.title("YOLO object detection · YOLOv8 Nano")
     st.caption("Upload an image to detect objects from the pretrained COCO classes.")
     image = _upload_image("yolo_image")
+    st.caption(
+        "Confidence filters weak predictions. NMS removes overlapping boxes; class-agnostic NMS can "
+        "prevent one object from receiving several different labels."
+    )
     confidence_threshold = st.slider(
         "Minimum detection confidence",
         min_value=0.05,
         max_value=0.95,
-        value=0.25,
+        value=0.30,
         step=0.05,
         help="Higher values hide low-confidence detections; lower values show more candidate objects.",
+    )
+    iou_threshold = st.slider(
+        "Overlap threshold (IoU) for duplicate boxes",
+        min_value=0.30,
+        max_value=0.90,
+        value=0.55,
+        step=0.05,
+        help="A lower value suppresses overlapping boxes more aggressively.",
+    )
+    class_agnostic_nms = st.checkbox(
+        "Suppress overlapping boxes even when their class labels differ",
+        value=True,
+        help="Turn this off when two different objects genuinely overlap in the image.",
     )
     if image is not None and st.button("Detect objects", type="primary"):
         with st.spinner("Loading YOLOv8 Nano and detecting objects..."):
@@ -87,11 +104,17 @@ def render_yolo() -> None:
                 annotated, detections = detect_yolov8n(
                     image,
                     confidence_threshold=confidence_threshold,
+                    iou_threshold=iou_threshold,
+                    class_agnostic_nms=class_agnostic_nms,
                 )
-                st.image(annotated, caption="YOLOv8 detections", width="stretch")
+                st.image(annotated, caption="YOLOv8 detections after overlap filtering", width="stretch")
                 if detections.empty:
-                    st.info("No objects were detected above the model's confidence threshold.")
+                    st.info("No objects were detected above the selected confidence threshold.")
                 else:
+                    summary_cols = st.columns(3)
+                    summary_cols[0].metric("Detected objects", len(detections))
+                    summary_cols[1].metric("Classes found", int(detections["Object"].nunique()))
+                    summary_cols[2].metric("Mean confidence", f"{detections['Confidence (%)'].mean():.1f}%")
                     st.dataframe(detections, width="stretch", hide_index=True)
                     st.download_button(
                         "Download detection results as CSV",
