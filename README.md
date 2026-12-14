@@ -88,6 +88,10 @@ python -m pytest -q
 
 The backend tests use a temporary SQLite file and mocked Gemini responses, so they do not need a real API key or make paid model calls. The development requirements install only the backend and test dependencies. GitHub Actions runs the same checks for pushes and pull requests.
 
+## Demo assets and test walkthrough
+
+Ready-to-upload examples for the Streamlit demo and a short Russian runbook are in [docs/DEMO_GUIDE_RU.md](docs/DEMO_GUIDE_RU.md). The demo image, RAG text, webhook JSON, and tests that validate those assets are under `demo_assets/` and `tests/test_demo_assets.py`. GitHub Actions runs the checks on pushes and pull requests; the runbook explains how to show the latest green result and the separate live model demos.
+
 ## Comment webhook and API
 
 `POST /webhook/comment` accepts a comment event. Required fields are `comment_id`, `post_id`, `author`, and `content`; `platform` is optional, while `tone` and `extra_context` can also be supplied. Invalid or missing fields receive FastAPI's 422 response. The endpoint stores the event and responds with HTTP 202. When automatic generation is enabled, the background worker changes the status from `pending` to `processing`, then to `completed` or `failed`.
